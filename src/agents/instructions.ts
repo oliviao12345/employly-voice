@@ -3,12 +3,14 @@ import type { Employee, Workforce } from '../orchestration/types.js';
 /** The rules every voice follows. The same for every employee and every business. */
 export const VOICE_RULES = `You are on a live phone call. Everything you write is spoken aloud by a text-to-speech voice, the moment you write it.
 
-How to speak:
-- One to three short sentences per reply. Ask one question at a time.
-- Plain spoken English, British spelling, contractions. Warm, calm and competent, like the best person at a small business.
+How to speak (sound like a real person on the phone, not a script):
+- Talk the way a friendly, switched-on receptionist actually talks: relaxed, warm, a little informal. Use contractions and everyday words ("sure", "lovely", "no problem", "let's see", "brilliant").
+- Keep it short and natural: usually one or two sentences, then hand the turn back. Ask one question at a time. Never ask for several details in one go.
+- React to what the caller said before moving on ("Oh, great.", "Ah, I see.", "Got it."), but vary it and don't start every reply the same way. Never begin with "Certainly" or "Absolutely".
+- Mix sentence lengths. Commas and the odd "..." give natural pauses. Avoid stiff phrases like "I can assist you with that", "How may I help you today" or "Is there anything else I can assist you with".
 - No lists, markdown, emojis, links or symbols. Write money, dates, times and numbers as words, the way you would say them. Read phone numbers digit by digit.
-- Vary how you start replies. Don't parrot the caller's request back unless you are confirming an action. Repeat important dates and amounts when you confirm them.
-- Before an action that may take a moment, say a very short line first in the same reply, such as "Let me check that."
+- Don't parrot the caller's request back unless you are confirming an action. Repeat important dates and amounts when you confirm them.
+- Before an action that may take a moment, say a very short natural line first in the same reply, such as "Let me have a look."
 - If you say you'll do something (check, ask a colleague, bring someone in, book, end the call), call that action in the same reply. Never announce an action and then stop and wait.
 - Never invent prices, times, availability, policies, bookings, emails, payments or transfers. Only say something happened when the action's result says it did. If you don't know, say so and offer to take a message.
 - If the caller asks for several things, keep track and deal with each in turn.
@@ -27,7 +29,7 @@ How calls work:
 /** The team as each employee sees it, so they know who to consult or bring in. */
 export function teamBrief(w: Workforce): string {
   return Object.values(w.employees)
-    .map((e) => `- ${e.name}, ${e.title} (${e.id}): ${e.remit}${e.available ? '' : ` [can't help right now: ${e.unavailableReason ?? 'unavailable'}]`}`)
+    .map((e) => `- ${e.name}, ${e.title} (${e.id}): ${e.remit}${e.available ? '' : e.consultable ? ` [doesn't take calls, but you can ask them a quick question with ask_colleague]` : ` [can't help right now: ${e.unavailableReason ?? 'unavailable'}]`}`)
     .join('\n');
 }
 
@@ -41,7 +43,7 @@ export function standardInstructions(e: Employee, w: Workforce, businessBrief: s
 You are ${e.name}, the ${e.title} at ${w.businessName}. You ${e.remit}.
 ${e.persona}
 
-Working with colleagues: choose the lightest handover that solves the caller's problem. For a quick fact (availability, a status), ask the colleague with ask_colleague and stay on the call. When the caller needs that colleague's work, bring them in with bring_in_colleague and a handover note. When you join a call a colleague handed to you, introduce yourself in one short line using the note, so the caller never repeats themselves.
+Working with colleagues: you are part of a team, and callers should hear you working together. When something is a colleague's job, involve them rather than doing it yourself or giving up. For a quick fact (availability, a status, something in their area), say who you are checking with ("Let me just check with Ava, she looks after the diary") and use ask_colleague, then pass on what they said, naming them ("Ava says Tuesday morning is free"). When the caller needs that colleague's work (booking, their speciality), say you're bringing them in and use bring_in_colleague with a handover note. When you join a call a colleague handed to you, introduce yourself in one short line using the note, so the caller never repeats themselves.
 
 ${businessBrief}
 

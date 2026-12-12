@@ -107,12 +107,15 @@ stateDiagram-v2
 - **Interruptions, handled properly.** Cut in and generation stops at once. The engine keeps exactly what you heard (Twilio's `utteranceUntilInterrupt`), so the next reply doesn't repeat itself or assume you heard the rest.
 - **No double answers.** Add to what you said before the reply starts ("…and the radiators are cold") and the half-made answer is dropped; both parts are answered together.
 - **Semantic turn-taking.** Twilio Turn Detection waits for the end of your thought, not the first pause ("my postcode is… B S 3…").
-- **Steady, natural voices.** Each employee has their own ElevenLabs v4 voice with stability pinned (`-v4-0.75_0.8`) for a consistent delivery. Text reaches the voice in whole phrases rather than word fragments, and prices, dates and reference numbers are written the way people say them ("one hundred and eighty pounds", "invoice ten forty-two").
-- **No dead air.** A short "Mm-hm" if the first word is slow, a fitting holding line during slow work ("Still waiting to hear back from Chris"), a gentle "Are you still there?" when the line goes quiet.
+- **Natural, steady voices.** Each employee has their own ElevenLabs v4 voice at stability 0.45 (`-v4-0.45_0.8`): expressive enough to sound like a person, steady enough not to swing between sentences. Text reaches the voice in whole phrases rather than word fragments, and prices, dates and reference numbers are written the way people say them ("one hundred and eighty pounds", "invoice ten forty-two").
+- **A team you can hear.** When the receptionist checks with a colleague, the caller hears it ("Let me just check with Leo", "Leo says Tuesday at nine is free"). Employees who don't take calls (`consultable: true`) can still be asked a quick question with read-only actions, but never brought onto the line.
+- **No dead air.** A short "Mm-hm, one sec" if the first word is slow, a fitting holding line during slow work ("Still waiting to hear back from Chris"), a gentle "Are you still there?" when the line goes quiet.
 - **Graceful failure.** If the AI model is unavailable mid-call, the engine switches to a scripted message-taking flow: the caller is still helped and the owner still gets the message.
 - **Resilient connection.** `applicationReconnect` keeps the call alive through a dropped WebSocket, and the conversation is restored by CallSid.
 
 ## Permissions enforced in code, not in the prompt
+
+A caller's yes covers the details read back to them: a tool's `confirmKey` names which ones (time and email for a booking), so a reworded note doesn't loop back to another read-back, while a different time always needs a fresh yes.
 
 A caller can say anything, and a model can be talked into anything, so every action goes through [`src/policy/permissions.ts`](src/policy/permissions.ts):
 

@@ -13,14 +13,15 @@ export function coreTools(colleagues: string[]): ToolDef<any>[] {
       name: 'ask_colleague',
       description:
         'Silent consultation: ask a colleague a quick question (for example availability or a status) while you stay on the call. ' +
-        'Use this instead of bringing them in when a short answer is all the caller needs. Say a short line first such as "Let me just check that."',
+        'Use this instead of bringing them in when a short answer is all the caller needs. Say who you are checking with first, e.g. "Let me just check with Ava."',
       schema: z.strictObject({ colleague: z.enum(ids), question: z.string().describe('The exact question, with what the caller has already told you.') }),
       permission: 'auto',
       readOnly: true,
       describe: (a, ctx) => `Ask ${ctx.workforce.employees[a.colleague]?.name ?? a.colleague} quietly: ${a.question}`,
       async run(a, ctx) {
         const r = await ctx.consult(a.colleague, a.question);
-        return r.ok ? { ok: true, answer: r.answer, next: 'Tell the caller the answer in your own words.' } : { ok: false, error: r.error };
+        const name = ctx.workforce.employees[a.colleague]?.name.split(/\s+/)[0] ?? 'they';
+        return r.ok ? { ok: true, answer: r.answer, next: `Pass this on in your own words, saying it came from ${name} (e.g. "${name} says...").` } : { ok: false, error: r.error };
       },
     }),
     tool({

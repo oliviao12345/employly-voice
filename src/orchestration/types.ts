@@ -60,6 +60,11 @@ export interface Employee {
   available: boolean;
   /** Why they're unavailable, in plain words for the caller. */
   unavailableReason?: string;
+  /**
+   * Can be asked a quick question (silent consultation, read-only actions) even when they can't take the call, e.g.
+   * an Accounts Assistant who doesn't talk on the phone but can tell the receptionist whether invoices can be paid by card.
+   */
+  consultable?: boolean;
 }
 
 /** What an action can see and do. Built fresh by the session for every action, so permissions are always current. */
@@ -96,6 +101,11 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
   readOnly?: boolean;
   /** A stricter level for some inputs (e.g. a refund over the business's limit is blocked). */
   escalate?(args: z.infer<S>, ctx: ToolContext): Promise<PermissionLevel | null> | PermissionLevel | null;
+  /**
+   * For 'confirm' actions: the details the caller's yes must match (e.g. time and email for a booking). Defaults to
+   * every argument. Without it a model that rewords a free-text field on the second call never gets past the read-back.
+   */
+  confirmKey?(args: z.infer<S>): string;
   /** Plain English: what this will do. Read back to the caller, shown to the owner and on the live timeline. */
   describe(args: z.infer<S>, ctx: ToolContext): Promise<string> | string;
   run(args: z.infer<S>, ctx: ToolContext): Promise<ToolResult>;

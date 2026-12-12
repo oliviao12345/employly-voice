@@ -32,7 +32,7 @@ export interface Timing {
 }
 
 export const DEFAULT_TIMING: Timing = {
-  fillerMs: 1_400,
+  fillerMs: 2_200,
   phraseFlushMs: 300,
   silenceMs: 7_000,
   approvalWaitMs: 20_000,
@@ -68,7 +68,7 @@ interface Turn {
   phase: 'thinking' | 'acting';
 }
 
-const FILLERS = ['Mm-hm.', 'Okay.', 'Right.', 'Sure.'];
+const FILLERS = ['Mm-hm, one sec.', 'Okay, let me think.', 'Right, bear with me.', 'Sure, just a moment.'];
 const YES = /\b(yes|yeah|yep|correct|that's right|that is right|sure|please|fine|ok|okay)\b/i;
 
 /** Caller speech can't impersonate the phone system: brackets and "Note:" are removed from what they say. */
@@ -560,8 +560,13 @@ export class CallSession {
     const colleague = this.workforce.employees[colleagueId];
     const from = this.active;
     if (!colleague) return { ok: false, error: 'That colleague is not on this team.' };
-    if (!colleague.available) return { ok: false, error: `${colleague.name} can't help right now: ${colleague.unavailableReason ?? 'unavailable'}.` };
+    if (!colleague.available && !colleague.consultable) return { ok: false, error: `${colleague.name} can't help right now: ${colleague.unavailableReason ?? 'unavailable'}.` };
     if (colleagueId === from) return { ok: false, error: 'That is you.' };
+    // The caller hears the team at work: who is being asked, and who is still looking, never dead air.
+    const first = colleague.name.split(/\s+/)[0];
+    if (this.turn && !this.turn.spoken.trim()) this.say(`Let me just check with ${first}.`);
+    const before = this.holdLinesOverride;
+    this.holdLinesOverride = [`${first}'s just looking now.`, `Still checking with ${first}, bear with me.`];
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), this.timing.consultMs);
     const input: HistoryItem[] = [
@@ -597,6 +602,7 @@ export class CallSession {
       return { ok: false, error: ac.signal.aborted ? `${colleague.name} is taking too long. Offer a call back with the answer.` : `${colleague.name} couldn't be reached.` };
     } finally {
       clearTimeout(timer);
+      this.holdLinesOverride = before;
     }
     this.publish({ kind: 'agent.consulted', callSid: this.callSid, from, to: colleagueId, name: colleague.name, question, answered: !!answer });
     return answer ? { ok: true, answer } : { ok: false, error: `${colleague.name} didn't have an answer.` };

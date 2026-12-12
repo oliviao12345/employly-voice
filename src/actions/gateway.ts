@@ -173,7 +173,7 @@ export async function executeTool(call: FunctionCall, ctx: ToolContext, policy: 
   }
 
   if (level === 'confirm') {
-    const key = `${call.name}:${stable(input)}`;
+    const key = `${call.name}:${def.confirmKey ? def.confirmKey(input) : stable(input)}`;
     const proposal = policy.proposals.get(key);
     if (!proposal || policy.callerTurns <= proposal.turn) {
       if (!proposal) policy.proposals.set(key, { turn: policy.callerTurns, summary });

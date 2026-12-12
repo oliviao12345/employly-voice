@@ -52,11 +52,11 @@ describe('speech shaping', () => {
 });
 
 describe('voices', () => {
-  it('pins ElevenLabs stability for a steady voice', () => {
-    assert.equal(elevenLabsVoice('Xb7hH8MSUJpSbSDYk0k2'), 'Xb7hH8MSUJpSbSDYk0k2-v4-0.75_0.8');
+  it('sets ElevenLabs stability for a natural, steady voice', () => {
+    assert.equal(elevenLabsVoice('Xb7hH8MSUJpSbSDYk0k2'), 'Xb7hH8MSUJpSbSDYk0k2-v4-0.45_0.8');
     assert.equal(elevenLabsVoice('Xb7hH8MSUJpSbSDYk0k2', { stability: 0.9 }), 'Xb7hH8MSUJpSbSDYk0k2-v4-0.9_0.8');
     assert.throws(() => elevenLabsVoice('nope'));
-    for (const v of Object.values(DEMO_BUSINESS.voices)) assert.match(v, /^[A-Za-z0-9]{20}-v4-0\.75_0\.8$/);
+    for (const v of Object.values(DEMO_BUSINESS.voices)) assert.match(v, /^[A-Za-z0-9]{20}-v4-0\.45_0\.8$/);
     assert.equal(new Set(Object.values(DEMO_BUSINESS.voices)).size, DEMO_BUSINESS.team.length, 'every employee sounds different');
   });
 });

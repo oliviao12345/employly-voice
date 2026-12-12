@@ -90,7 +90,7 @@ describe('interruptions and turn-taking', () => {
     say(session, 'hello?');
     await settle(session);
     const first = socket.sent.find((m) => m.type === 'text');
-    assert.ok(first && first.type === 'text' && first.last && ['Mm-hm.', 'Okay.', 'Right.', 'Sure.'].includes(first.token));
+    assert.ok(first && first.type === 'text' && first.last && ['Mm-hm, one sec.', 'Okay, let me think.', 'Right, bear with me.', 'Sure, just a moment.'].includes(first.token));
   });
 
   it('a key press of 0 asks for a person', async () => {

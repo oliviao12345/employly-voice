@@ -67,6 +67,8 @@ export function northgateTools(d: Deps): ToolDef<any>[] {
       notes: z.string().nullable().describe('What the engineer should know, e.g. "boiler making a banging noise"'),
     }),
     permission: 'confirm',
+    // The caller's yes covers the slot, the job and who it's for; rewording the notes doesn't need another yes.
+    confirmKey: (a) => [a.slot_id, a.service_id, a.new_customer_name ?? '', a.new_customer_phone ?? ''].join('|').toLowerCase(),
     async describe(a, ctx) {
       const when = spokenDateTime(a.slot_id.replace(/^slot_/, ''), business.timezone);
       const who = ctx.identity.customerId ? (await backend.getCustomer(ctx.identity.customerId))?.name : a.new_customer_name;

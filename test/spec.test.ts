@@ -136,6 +136,76 @@ describe('the three handovers', () => {
   });
 });
 
+describe('working as a team, out loud', () => {
+  it('the caller hears who is being checked with, and the answer names them', async () => {
+    const { session, model, socket } = await call([
+      reply('', [{ name: 'ask_colleague', args: { colleague: 'assistant', question: 'Next free boiler service?' } }]),
+      reply('Tuesday at nine is free.'),
+      reply('Leo says Tuesday at nine is free.'),
+    ]);
+    say(session, 'When could you do a boiler service?');
+    await settle(session);
+    const spoken = socket.sent.filter((m) => m.type === 'text').map((m) => (m as { token: string }).token).join(' ');
+    assert.match(spoken, /check with Leo/);
+    assert.match(toolOutputs(model).at(-1).next, /Leo says/);
+  });
+
+  it('a colleague who doesn’t take calls can still be asked a quick question, but not brought in', async () => {
+    const { session, model } = await call(
+      [
+        reply('Let me check with Sam.', [{ name: 'ask_colleague', args: { colleague: 'accounts', question: 'Can invoices be paid by card?' } }]),
+        reply('Yes, by card or bank transfer.'),
+        reply('Sam says card is fine.', [{ name: 'bring_in_colleague', args: { colleague: 'accounts', handover_note: 'billing' } }]),
+        reply('Sam can’t come on the line, but I can help.'),
+      ],
+      {
+        tweak: (w) => {
+          w.employees.accounts!.available = false;
+          w.employees.accounts!.consultable = true;
+          w.employees.accounts!.unavailableReason = 'they don’t take phone calls';
+        },
+      },
+    );
+    say(session, 'Can I pay my invoice by card?');
+    await settle(session);
+    const outs = toolOutputs(model);
+    assert.equal(outs.find((o) => 'answer' in o)?.answer, 'Yes, by card or bank transfer.');
+    assert.match(outs.at(-1).error, /don’t take phone calls/);
+    assert.equal(session.active, 'receptionist');
+    assert.match(model.requests[0]!.instructions, /doesn't take calls, but you can ask them a quick question/);
+  });
+
+  it('a confirmed booking goes through even if the model rewords the notes', async () => {
+    const { session, model, backend } = await call([]);
+    const slots = await backend.findSlots('boiler-service', { partOfDay: 'any' });
+    const base = { slot_id: slots[0]!.id, service_id: 'boiler-service', new_customer_name: 'Alex Morgan', new_customer_phone: '+447700900555', new_customer_postcode: 'BS1 4DJ' };
+    session.active = 'assistant';
+    model.push(reply('', [{ name: 'book_appointment', args: { ...base, notes: 'banging noise' } }]), reply('Shall I book that?'));
+    say(session, 'book me the first one');
+    await settle(session);
+    const before = backend.data.appointments.length;
+    model.push(reply('', [{ name: 'book_appointment', args: { ...base, notes: 'Boiler is making a banging noise' } }]), reply('You’re booked in.'));
+    say(session, 'yes please');
+    await settle(session);
+    assert.equal(toolOutputs(model).at(-1).ok, true);
+    assert.equal(backend.data.appointments.length, before + 1);
+  });
+
+  it('a different time still needs its own yes', async () => {
+    const { session, model, backend } = await call([]);
+    const slots = await backend.findSlots('boiler-service', { partOfDay: 'any' });
+    const base = { service_id: 'boiler-service', new_customer_name: 'Alex Morgan', new_customer_phone: '+447700900555', new_customer_postcode: 'BS1 4DJ', notes: null };
+    session.active = 'assistant';
+    model.push(reply('', [{ name: 'book_appointment', args: { ...base, slot_id: slots[0]!.id } }]), reply('Shall I book that?'));
+    say(session, 'book me the first one');
+    await settle(session);
+    model.push(reply('', [{ name: 'book_appointment', args: { ...base, slot_id: slots[1]!.id } }]), reply('Shall I book that one instead?'));
+    say(session, 'yes');
+    await settle(session);
+    assert.equal(toolOutputs(model).at(-1).status, 'needs_caller_confirmation');
+  });
+});
+
 describe('reliability', () => {
   it('a call picks up on a new server after the connection is capped, in the same voice and conversation', async () => {
     const first = await call([reply('Bringing in Sam.', [{ name: 'bring_in_colleague', args: { colleague: 'accounts', handover_note: 'double charge' } }]), reply('Hi, it’s Sam.')]);
