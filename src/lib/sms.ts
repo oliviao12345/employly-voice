@@ -1,6 +1,6 @@
 import twilio from 'twilio';
 import type { Config } from '../config.js';
-import type { EventBus } from './events.js';
+import type { EventBus } from '../events/events.js';
 
 export interface SmsSender {
   send(to: string, body: string, callSid?: string): Promise<{ sent: boolean }>;

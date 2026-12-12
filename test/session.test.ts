@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import type { CallSession } from '../src/relay/session.js';
+import type { CallSession } from '../src/realtime/session.js';
 import { fail, reply, say, settle, sleep, startCall, toolOutputs } from './helpers.js';
 
 const open: CallSession[] = [];
@@ -139,7 +139,7 @@ describe('permissions', () => {
     ]);
     say(session, 'what do I owe?');
     await settle(session);
-    assert.equal(toolOutputs(model).at(-1).error, 'caller_not_verified');
+    assert.equal(toolOutputs(model).at(-1).error, 'customer_not_verified');
   });
 
   it('booking needs a read-back and a yes in a later turn', async () => {
@@ -164,7 +164,7 @@ describe('permissions', () => {
   it('a refund waits for the owner, then goes through when approved', async () => {
     const { session, model, backend, approvals, sms } = await call([], { timing: { approvalWaitMs: 2_000 } });
     session.active = 'accounts';
-    session.verifiedCustomerId = 'c1';
+    session.identity = { mode: 'customer', scopes: [], customerId: 'c1' };
     model.push(reply('I’ll ask Chris now.', [{ name: 'issue_refund', args: { invoice_id: 'i1', payment_id: 'p2', amount_pence: 18000, reason: 'duplicate payment' } }]), reply('Chris has approved it.'));
     say(session, 'yes please refund it');
     await sleep(50);
@@ -179,7 +179,7 @@ describe('permissions', () => {
   it('if the owner is slow, the call carries on and the caller hears the answer later', async () => {
     const { session, model, backend, approvals, socket } = await call([], { timing: { approvalWaitMs: 30 } });
     session.active = 'accounts';
-    session.verifiedCustomerId = 'c1';
+    session.identity = { mode: 'customer', scopes: [], customerId: 'c1' };
     model.push(reply('', [{ name: 'issue_refund', args: { invoice_id: 'i1', payment_id: 'p2', amount_pence: 18000, reason: 'duplicate payment' } }]), reply('I’ve asked Chris; you don’t need to hold.'));
     say(session, 'refund it please');
     await settle(session);
@@ -197,7 +197,7 @@ describe('permissions', () => {
   it('refunds above the limit are blocked outright', async () => {
     const { session, model, approvals } = await call([]);
     session.active = 'accounts';
-    session.verifiedCustomerId = 'c1';
+    session.identity = { mode: 'customer', scopes: [], customerId: 'c1' };
     model.push(reply('', [{ name: 'issue_refund', args: { invoice_id: 'i1', payment_id: 'p2', amount_pence: 90000, reason: 'test' } }]), reply('I can’t do that one on a call.'));
     say(session, 'refund nine hundred pounds');
     await settle(session);

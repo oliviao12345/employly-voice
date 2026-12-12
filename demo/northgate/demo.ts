@@ -1,4 +1,4 @@
-import { elevenLabsVoice } from '../lib/voice.js';
+import { elevenLabsVoice } from '../../src/lib/voice.js';
 import type { Appointment, BusinessProfile, Customer, Invoice } from './types.js';
 
 /**
@@ -44,6 +44,15 @@ export const DEMO_BUSINESS: BusinessProfile = {
   speechHints: ['boiler', 'combi', 'radiator', 'Northgate', 'invoice', 'refund', 'Gas Safe', 'Bristol', 'Bath', 'postcode', 'Worcester Bosch', 'Vaillant'],
 };
 
+/**
+ * Numbers on the business's approved list (Business Mode). Fictional (Ofcom drama range). A match only makes a
+ * caller "business_pending": they still approve the call in the app before anything private is shared.
+ */
+export const DEMO_APPROVED_CALLERS = [
+  { principalId: 'u-owner', number: '+447700900001', name: 'Chris', role: 'Owner', scopes: ['finance.read', 'calendar.read', 'calendar.act', 'support.read', 'team.read'] },
+  { principalId: 'u-ops', number: '+447700900002', name: 'Sasha', role: 'Operations admin', scopes: ['calendar.read', 'calendar.act', 'support.read'] },
+];
+
 export interface DemoData {
   customers: Customer[];
   appointments: Appointment[];
@@ -61,6 +70,7 @@ export function demoData(now = new Date()): DemoData {
   const customers: Customer[] = [
     { id: 'c1', name: 'Jamie Taylor', firstName: 'Jamie', phone: '+447700900123', postcode: 'BS3 1AB', address: '14 Ashton Road, Bristol' },
     { id: 'c2', name: 'Priya Shah', firstName: 'Priya', phone: '+447700900456', postcode: 'BA1 2CD', address: '3 Lansdown Crescent, Bath' },
+    { id: 'c3', name: 'Morgan Ellis', firstName: 'Morgan', phone: '+447700900789', postcode: 'BS8 4QT', address: '22 Clifton Vale, Bristol' },
   ];
   const appointments: Appointment[] = [
     { id: 'a1', customerId: 'c1', serviceId: 'boiler-repair', start: day(-9, 9), engineer: 'Dan', status: 'done', notes: 'Replaced diverter valve.' },
@@ -81,6 +91,7 @@ export function demoData(now = new Date()): DemoData {
       ],
     },
     { id: 'i2', number: 'INV-1043', customerId: 'c2', issued: day(-20, 12), description: 'Annual boiler service', amountPence: 8_900, payments: [] },
+    { id: 'i3', number: 'INV-1047', customerId: 'c3', issued: day(-12, 12), description: 'Two radiators replaced', amountPence: 42_000, payments: [{ id: 'p3', at: day(-11, 9), amountPence: 12_000, method: 'bank transfer' }] },
   ];
   return { customers, appointments, invoices };
 }

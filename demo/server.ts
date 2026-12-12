@@ -4,21 +4,23 @@ import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import twilio from 'twilio';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { ApprovalBroker } from './approvals/broker.js';
-import { OpenAIVoiceModel, summarise, type VoiceModel } from './agent/model.js';
-import { MemoryBackend, type BusinessBackend } from './business/backend.js';
-import { DEMO_BUSINESS } from './business/demo.js';
-import { loadConfig, relayUrl, type Config } from './config.js';
-import { EventBus } from './lib/events.js';
-import { TwilioSms, type SmsSender } from './lib/sms.js';
-import { parseInbound, type RelaySocket } from './relay/protocol.js';
-import { CallSession, SessionRegistry, greetingFor } from './relay/session.js';
-import { conversationRelayTwiml, dialOwnerTwiml, emptyTwiml, hangupTwiml } from './relay/twiml.js';
-import { EMPLOYEES } from './workforce/employees.js';
+import { ApprovalBroker } from '../src/actions/approvals.js';
+import { OpenAIVoiceModel, summarise, type VoiceModel } from '../src/agents/model.js';
+import { loadConfig, relayUrl, type Config } from '../src/config.js';
+import { EventBus } from '../src/events/events.js';
+import { TwilioSms, type SmsSender } from '../src/lib/sms.js';
+import type { Workforce } from '../src/orchestration/types.js';
+import { CallSession, SessionRegistry } from '../src/realtime/session.js';
+import { parseInbound, type RelaySocket, type Setup } from '../src/telephony/twilio/protocol.js';
+import { conversationRelayTwiml, dialOwnerTwiml, emptyTwiml, hangupTwiml } from '../src/telephony/twilio/twiml.js';
+import { MemoryBackend, type BusinessBackend } from './northgate/backend.js';
+import { DEMO_BUSINESS } from './northgate/demo.js';
+import { northgateWorkforce } from './northgate/workforce.js';
 
 export interface AppDeps {
   config: Config;
   backend: BusinessBackend;
+  workforce: Workforce;
   model: VoiceModel;
   approvals: ApprovalBroker;
   events: EventBus;
@@ -73,7 +75,8 @@ export function createApp(d: AppDeps) {
     conversationRelayTwiml({
       relayUrl: relayUrl(config),
       actionUrl: publicUrl('/twilio/connect-action'),
-      business,
+      voice: d.workforce.employees[d.workforce.first]!.voice,
+      hints: business.speechHints,
       greeting,
       parameters,
       turnDetection: config.RELAY_TURN_DETECTION,
@@ -97,8 +100,9 @@ export function createApp(d: AppDeps) {
 
         if (url.pathname === '/twilio/voice') {
           // An incoming call. Greet a known caller by first name; everything else happens on the WebSocket.
-          const known = await d.backend.findCustomerByPhone(params.From ?? '').catch(() => null);
-          const greeting = greetingFor(business.name, EMPLOYEES.receptionist.name, known?.firstName);
+          const setup = { type: 'setup', callSid, from: params.From ?? '', to: params.To ?? '', customParameters: {} } as unknown as Setup;
+          const identity = await d.workforce.identify(setup);
+          const { greeting } = await d.workforce.openCall(setup, identity, new Date());
           return xml(res, relayTwiml(greeting, { greeting }));
         }
 
@@ -156,7 +160,7 @@ export function createApp(d: AppDeps) {
       if (url.pathname.startsWith('/dashboard')) {
         if (!dashboardAllowed(req, url)) return send(res, 401, 'Add ?token=… (DASHBOARD_TOKEN) to open the dashboard.');
         if (req.method === 'GET' && url.pathname === '/dashboard') {
-          return send(res, 200, DASHBOARD_HTML.replace('__BUSINESS__', JSON.stringify({ name: business.name, owner: business.ownerName, team: business.team.map((id) => ({ id, name: EMPLOYEES[id].name, title: EMPLOYEES[id].title })) })), 'text/html; charset=utf-8');
+          return send(res, 200, DASHBOARD_HTML.replace('__BUSINESS__', JSON.stringify({ name: business.name, owner: business.ownerName, team: Object.values(d.workforce.employees).map((e) => ({ id: e.id, name: e.name, title: e.title })) })), 'text/html; charset=utf-8');
         }
         if (req.method === 'GET' && url.pathname === '/dashboard/events') {
           res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
@@ -206,18 +210,17 @@ export function createApp(d: AppDeps) {
       const msg = parseInbound(raw.toString());
       if (!msg) return;
       if (msg.type === 'setup') {
-        session = d.sessions.getOrCreate(msg.callSid, () => new CallSession(msg.callSid, {
-          backend: d.backend,
+        const setup = msg;
+        session = d.sessions.getOrCreate(setup.callSid, () => new CallSession(setup.callSid, {
+          workforce: d.workforce,
           model: d.model,
           approvals: d.approvals,
           events: d.events,
-          sms: d.sms,
-          ownerPhone: config.OWNER_PHONE_NUMBER,
           summarise: config.OPENAI_API_KEY
             ? (t) => summarise(config, `You summarise phone calls to ${business.name} for the owner, ${business.ownerName}. Three short lines, plain text: who called and why; what the AI team did; anything ${business.ownerName} needs to do.`, t)
             : undefined,
         }));
-        await session.attach(relay, msg);
+        await session.attach(relay, setup);
         return;
       }
       session?.handle(msg);
@@ -240,13 +243,16 @@ export function defaultDeps(config = loadConfig()): AppDeps {
   const events = new EventBus();
   const approvals = new ApprovalBroker();
   approvals.on('decided', (a) => events.publish({ kind: 'approval.decided', callSid: a.callSid, id: a.id, decision: a.status, by: a.decidedBy ?? '' }));
+  const backend = new MemoryBackend(DEMO_BUSINESS);
+  const sms = new TwilioSms(config, events);
   return {
     config,
-    backend: new MemoryBackend(DEMO_BUSINESS),
+    backend,
+    workforce: northgateWorkforce({ backend, sms, ownerPhone: config.OWNER_PHONE_NUMBER, approvals }),
     model: new OpenAIVoiceModel(config),
     approvals,
     events,
-    sms: new TwilioSms(config, events),
+    sms,
     sessions: new SessionRegistry(),
   };
 }

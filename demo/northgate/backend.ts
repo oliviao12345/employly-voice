@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { localParts, spokenDateTime } from '../lib/spoken.js';
+import { localParts, spokenDateTime } from '../../src/lib/spoken.js';
 import { demoData, type DemoData } from './demo.js';
 import type { Appointment, BusinessProfile, Customer, Invoice, Message, Ticket } from './types.js';
 
@@ -42,6 +42,8 @@ export interface BusinessBackend {
   appointmentsFor(customerId: string): Promise<Appointment[]>;
   cancelAppointment(customerId: string, appointmentId: string): Promise<Appointment | null>;
   invoicesFor(customerId: string): Promise<InvoiceView[]>;
+  /** Every invoice, for the business itself (Business Mode only, behind the finance scope). */
+  allInvoices(): Promise<(InvoiceView & { customerName: string })[]>;
   refundPayment(customerId: string, invoiceId: string, paymentId: string, amountPence: number): Promise<{ refundId: string }>;
   paymentLink(customerId: string, invoiceId: string): Promise<string>;
   takeMessage(m: Omit<Message, 'id' | 'at'>): Promise<Message>;
@@ -167,6 +169,10 @@ export class MemoryBackend implements BusinessBackend {
 
   async invoicesFor(customerId: string) {
     return this.data.invoices.filter((i) => i.customerId === customerId).map((i) => view(i));
+  }
+
+  async allInvoices() {
+    return this.data.invoices.map((i) => ({ ...view(i), customerName: this.data.customers.find((c) => c.id === i.customerId)?.name ?? 'Unknown' }));
   }
 
   async refundPayment(customerId: string, invoiceId: string, paymentId: string, amountPence: number) {

@@ -188,19 +188,24 @@ Texts are **off by default**: with `LIVE_SMS` unset, every text appears on the d
 ## Project layout
 
 ```
-src/relay/session.ts       the turn engine: streaming, interruptions, handoffs, silence, fallback
-src/relay/speech.ts        phrasing and cleaning text for the voice
-src/relay/twiml.ts         <ConversationRelay> configuration
-src/agent/model.ts         OpenAI Responses API, streamed, with a guard against repeated replies
-src/workforce/employees.ts who's on the team, and the voice rules every employee follows
-src/workforce/tools.ts     every action an employee can take
-src/policy/permissions.ts  the permission gate
-src/approvals/broker.ts    owner approvals by text or dashboard
-src/business/              the business profile and its data (in memory for the demo)
-src/dashboard/index.html   the live call dashboard
-test/                      engine tests with a scripted model and a fake Twilio socket
-scripts/simulate.ts        talk to the engine in the terminal
+src/                         the engine (published as a library; no business data)
+  telephony/twilio/          Conversation Relay messages and TwiML
+  realtime/session.ts        the turn engine: streaming, interruptions, handovers, silence, fallback, reconnects
+  realtime/speech.ts         phrasing and cleaning text for the voice
+  orchestration/types.ts     the Workforce a business plugs in: live employee registry, caller identity, actions
+  orchestration/core-tools.ts silent consultation, warm transfer, messages, a person, business step-up, ending
+  agents/                    OpenAI Responses API (streamed) and the voice rules every employee follows
+  actions/gateway.ts         the permission gate: remit, caller mode and scopes, verification, confirm, owner, blocked
+  actions/approvals.ts       owner approvals by app, dashboard or text reply
+  events/events.ts           numbered call events (audit trail and live timeline)
+demo/                        a fictional business (Northgate Heating and Plumbing) on the same interface
+  northgate/                 its employees, actions, synthetic records and approved callers
+  server.ts, dashboard/      a standalone server and live dashboard for the demo
+test/                        engine tests with a scripted model and a fake Twilio socket
+scripts/simulate.ts          talk to the engine in the terminal (--owner to call as the business owner)
 ```
+
+Employly runs the same engine inside its own app: it supplies a Workforce built from the business's real hired employees and actions, and keeps its data, integrations and billing private.
 
 ## The demo business
 

@@ -8,15 +8,16 @@
  * Commands while typing: /approve, /decline (the owner's decision), /cut (interrupt the reply), /quit
  */
 import { createInterface } from 'node:readline/promises';
-import { ApprovalBroker } from '../src/approvals/broker.js';
-import { OpenAIVoiceModel } from '../src/agent/model.js';
-import { MemoryBackend } from '../src/business/backend.js';
-import { DEMO_BUSINESS } from '../src/business/demo.js';
+import { ApprovalBroker } from '../src/actions/approvals.js';
+import { OpenAIVoiceModel } from '../src/agents/model.js';
+import { MemoryBackend } from '../demo/northgate/backend.js';
+import { DEMO_BUSINESS } from '../demo/northgate/demo.js';
+import { northgateWorkforce } from '../demo/northgate/workforce.js';
 import { loadConfig } from '../src/config.js';
-import { EventBus, type CallEvent } from '../src/lib/events.js';
-import type { OutboundMessage, RelaySocket, Setup } from '../src/relay/protocol.js';
-import { CallSession } from '../src/relay/session.js';
-import { EMPLOYEES } from '../src/workforce/employees.js';
+import { EventBus, type CallEvent } from '../src/events/events.js';
+import type { OutboundMessage, RelaySocket, Setup } from '../src/telephony/twilio/protocol.js';
+import { CallSession } from '../src/realtime/session.js';
+import type { SmsSender } from '../src/lib/sms.js';
 
 try {
   process.loadEnvFile?.('.env');
@@ -29,7 +30,7 @@ if (!config.OPENAI_API_KEY) {
 
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
-const voiceNames = Object.fromEntries(Object.entries(DEMO_BUSINESS.voices).map(([id, v]) => [v, EMPLOYEES[id as keyof typeof EMPLOYEES].name]));
+let voiceNames: Record<string, string> = {};
 
 let speaking = false;
 let lastTokenAt = 0;
@@ -62,17 +63,12 @@ events.on('event', (e: CallEvent) => {
   if (e.kind === 'sms') process.stdout.write(dim(`  · text to ${e.to}: ${e.body}\n`));
 });
 
-const session = new CallSession('CA-sim', {
-  backend: new MemoryBackend(DEMO_BUSINESS),
-  model: new OpenAIVoiceModel(config),
-  approvals,
-  events,
-  sms: { send: async (to, body) => (events.publish({ kind: 'sms', to, body, sent: false }), { sent: false }) },
-  ownerPhone: '+447700900000',
-  timing: { silenceMs: 10 * 60_000 },
-});
+const sms: SmsSender = { send: async (to, body) => (events.publish({ kind: 'sms', to, body, sent: false }), { sent: false }) };
+const workforce = northgateWorkforce({ backend: new MemoryBackend(DEMO_BUSINESS), sms, ownerPhone: '+447700900000', approvals });
+voiceNames = Object.fromEntries(Object.values(workforce.employees).map((e) => [e.voice, e.name]));
+const session = new CallSession('CA-sim', { workforce, model: new OpenAIVoiceModel(config), approvals, events, timing: { silenceMs: 10 * 60_000 } });
 
-const from = process.argv.includes('--unknown') ? '+447700900999' : '+447700900123';
+const from = process.argv.includes('--owner') ? '+447700900001' : process.argv.includes('--unknown') ? '+447700900999' : '+447700900123';
 await session.attach(socket, { type: 'setup', sessionId: 'VX-sim', callSid: 'CA-sim', from, to: '+443330000000', customParameters: {} } as Setup);
 console.log(bold(`\n  ◂ ${(session.history[0] as { content: string }).content}`));
 

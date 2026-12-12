@@ -1,14 +1,9 @@
-import type { ApprovalBroker } from '../approvals/broker.js';
-import { ModelUnavailable, type HistoryItem, type ModelResult, type VoiceModel } from '../agent/model.js';
-import type { BusinessBackend } from '../business/backend.js';
-import type { EmployeeId } from '../business/types.js';
-import type { EventBus } from '../lib/events.js';
-import type { SmsSender } from '../lib/sms.js';
-import { localParts, spokenDateTime, spokenPhone } from '../lib/spoken.js';
-import { executeTool, newPolicyState, type ApprovalPort, type PolicyState } from '../policy/permissions.js';
-import { EMPLOYEES, instructionsFor } from '../workforce/employees.js';
-import { toolSpecsFor, type ToolContext, type ToolResult } from '../workforce/tools.js';
-import type { InboundMessage, RelaySocket, Setup } from './protocol.js';
+import type { ApprovalBroker } from '../actions/approvals.js';
+import { executeTool, newPolicyState, toolSpecsFor, type ApprovalPort, type PolicyState } from '../actions/gateway.js';
+import { ModelUnavailable, type HistoryItem, type ModelResult, type VoiceModel } from '../agents/model.js';
+import type { CallEvent, EventBus } from '../events/events.js';
+import { customerCaller, type CallerIdentity, type ToolContext, type ToolResult, type Workforce } from '../orchestration/types.js';
+import type { InboundMessage, RelaySocket, Setup } from '../telephony/twilio/protocol.js';
 import { PhraseBuffer, speakingMs } from './speech.js';
 
 export interface Timing {
@@ -30,6 +25,10 @@ export interface Timing {
   wordsPerSecond: number;
   /** Time between answering and the greeting starting to play. */
   connectLeadMs: number;
+  /** How long a business caller has to approve the call in their app before the call carries on restricted. */
+  verifyWaitMs: number;
+  /** Longest a silent consultation may take before the caller is offered a call back instead. */
+  consultMs: number;
 }
 
 export const DEFAULT_TIMING: Timing = {
@@ -43,15 +42,15 @@ export const DEFAULT_TIMING: Timing = {
   maxCallMs: 15 * 60_000,
   wordsPerSecond: 2.6,
   connectLeadMs: 1_200,
+  verifyWaitMs: 45_000,
+  consultMs: 12_000,
 };
 
 export interface SessionDeps {
-  backend: BusinessBackend;
+  workforce: Workforce;
   model: VoiceModel;
   approvals: ApprovalBroker;
   events: EventBus;
-  sms: SmsSender;
-  ownerPhone: string;
   /** Turns a finished call's transcript into a short summary for the owner (runs after the call). */
   summarise?: (transcript: string) => Promise<string>;
   timing?: Partial<Timing>;
@@ -77,10 +76,26 @@ export function sanitiseCallerText(text: string): string {
   return text.replace(/[[\]{}<>]/g, ' ').replace(/\bnote\s*:/gi, 'note').replace(/\s+/g, ' ').trim();
 }
 
+/** The greeting, which always says the caller is talking to an AI. */
 export function greetingFor(businessName: string, receptionistName: string, knownFirstName?: string | null): string {
   return knownFirstName
-    ? `Hi, is that ${knownFirstName}? Thanks for calling ${businessName}, it's ${receptionistName}. How can I help?`
-    : `Thanks for calling ${businessName}, ${receptionistName} speaking. How can I help?`;
+    ? `Hi, is that ${knownFirstName}? Thanks for calling ${businessName}, it's ${receptionistName}, the AI receptionist. How can I help?`
+    : `Thanks for calling ${businessName}, you're through to ${receptionistName}, the AI receptionist. How can I help?`;
+}
+
+/** What survives a reconnect to a different server (Vercel caps one connection, and may move the next one). */
+export interface SessionSnapshot {
+  v: 1;
+  callSid: string;
+  setup: Setup;
+  history: HistoryItem[];
+  active: string;
+  identity: CallerIdentity;
+  callerTurns: number;
+  proposals: [string, { turn: number; summary: string }][];
+  transcript: { who: string; text: string }[];
+  notes: string[];
+  startedAt: number;
 }
 
 /**
@@ -99,9 +114,10 @@ export class CallSession {
   private socket: RelaySocket | null = null;
   private setup: Setup | null = null;
   readonly history: HistoryItem[] = [];
-  active: EmployeeId = 'receptionist';
-  verifiedCustomerId: string | null = null;
+  active: string;
+  identity: CallerIdentity = customerCaller();
   readonly policy: PolicyState = newPolicyState();
+  private startedAt = Date.now();
 
   private callerQueue: string[] = [];
   private contextNotes: string[] = [];
@@ -126,6 +142,45 @@ export class CallSession {
   constructor(callSid: string, private deps: SessionDeps) {
     this.callSid = callSid;
     this.timing = { ...DEFAULT_TIMING, ...deps.timing };
+    this.active = deps.workforce.first;
+  }
+
+  /** Everything needed to carry the conversation on after a reconnect, on this server or another. */
+  snapshot(): SessionSnapshot | null {
+    if (!this.setup) return null;
+    return {
+      v: 1,
+      callSid: this.callSid,
+      setup: this.setup,
+      history: structuredClone(this.history),
+      active: this.active,
+      identity: structuredClone(this.identity),
+      callerTurns: this.policy.callerTurns,
+      proposals: [...this.policy.proposals],
+      transcript: [...this.transcript],
+      notes: [...this.contextNotes, ...this.triggerNotes],
+      startedAt: this.startedAt,
+    };
+  }
+
+  /** A session rebuilt from a snapshot: the next attach() is treated as a reconnect, not a new call. */
+  static restore(s: SessionSnapshot, deps: SessionDeps): CallSession {
+    const session = new CallSession(s.callSid, deps);
+    session.setup = s.setup;
+    session.history.push(...s.history);
+    session.active = deps.workforce.employees[s.active] ? s.active : deps.workforce.first;
+    session.identity = s.identity;
+    session.policy.callerTurns = s.callerTurns;
+    for (const [k, v] of s.proposals) session.policy.proposals.set(k, v);
+    session.transcript.push(...s.transcript);
+    session.contextNotes.push(...s.notes);
+    session.startedAt = s.startedAt;
+    session.pendingVoiceSwitch = session.active !== deps.workforce.first;
+    return session;
+  }
+
+  private publish(e: CallEvent) {
+    this.deps.events.publish(e);
   }
 
   /** True while a Conversation Relay WebSocket is attached. */
@@ -137,11 +192,11 @@ export class CallSession {
     return speakingMs(text, this.timing.wordsPerSecond);
   }
 
-  private get business() {
-    return this.deps.backend.profile;
+  private get workforce() {
+    return this.deps.workforce;
   }
   private get employee() {
-    return EMPLOYEES[this.active];
+    return this.workforce.employees[this.active] ?? this.workforce.employees[this.workforce.first]!;
   }
   private now() {
     return this.deps.now?.() ?? new Date();
@@ -156,37 +211,49 @@ export class CallSession {
   async attach(socket: RelaySocket, setup: Setup) {
     const first = !this.setup;
     this.socket = socket;
-    this.setup = setup;
     if (!first) {
-      // Same call, new connection. If this is a return from a transfer nobody answered, pick the caller back up.
+      // Same call, new connection (a dropped or capped WebSocket, or a return from a transfer nobody answered).
+      this.setup = { ...this.setup!, ...setup, from: this.setup!.from };
+      if (this.pendingVoiceSwitch) this.switchVoice();
       if (setup.customParameters.resume === 'transfer_failed') {
         this.ended = false;
         this.endPlan = null;
-        this.pendingVoiceSwitch = this.active !== 'receptionist';
-        this.triggerNotes.push(`[Note: You tried to put the caller through to ${this.business.ownerName} but there was no answer. Apologise briefly, say ${this.business.ownerName} has their details, and offer to take a message or help with anything else.]`);
-        this.schedule();
+        this.pendingVoiceSwitch = this.active !== this.workforce.first;
+        this.triggerNotes.push(`[Note: You tried to put the caller through to ${this.workforce.ownerName} but there was no answer. Apologise briefly, say ${this.workforce.ownerName} has their details, and offer to take a message or help with anything else.]`);
       }
+      this.schedule();
+      if (!this.loop) this.startSilenceTimer();
       return;
     }
-    const known = await this.deps.backend.findCustomerByPhone(setup.from).catch(() => null);
-    const greeting = setup.customParameters.greeting || greetingFor(this.business.name, EMPLOYEES.receptionist.name, known?.firstName);
+    this.setup = setup;
+    this.identity = await this.workforce.identify(setup).catch(() => customerCaller());
+    const opening = await this.workforce.openCall(setup, this.identity, this.now());
+    const greeting = setup.customParameters.greeting || opening.greeting;
+    const receptionist = this.employee;
     this.history.push({ role: 'assistant', content: greeting });
-    this.transcript.push({ who: EMPLOYEES.receptionist.name, text: greeting });
+    this.transcript.push({ who: receptionist.name, text: greeting });
     this.speakingUntil = Date.now() + this.speech(greeting) + this.timing.connectLeadMs;
-    this.contextNotes.push(
-      `[Note: Call details. It is ${spokenDateTime(this.now().toISOString(), this.business.timezone)}. ` +
-        (setup.from ? `The caller is phoning from ${spokenPhone(setup.from)}. ` : 'The caller’s number is withheld. ') +
-        (known ? `That number belongs to customer ${known.name}, but they are not verified until verify_caller succeeds. ` : '') +
-        `You greeted them with: "${greeting}"]`,
-    );
-    this.deps.events.publish({ kind: 'call.started', callSid: this.callSid, from: setup.from, knownCaller: known?.name });
-    this.deps.events.publish({ kind: 'employee.said', callSid: this.callSid, employee: 'receptionist', name: EMPLOYEES.receptionist.name, text: greeting });
+    this.contextNotes.push(`[Note: ${opening.note} ${this.identityNote()} You greeted them with: "${greeting}"]`);
+    this.publish({ kind: 'call.started', callSid: this.callSid, from: setup.from, knownCaller: opening.knownCaller, mode: this.identity.mode });
+    this.publish({ kind: 'employee.said', callSid: this.callSid, employee: receptionist.id, name: receptionist.name, text: greeting });
     this.wrapUpTimer = setTimeout(() => {
       this.triggerNotes.push('[Note: This call has run for a long time. Wrap up politely in your next reply and offer a call back.]');
       this.schedule();
       this.wrapUpTimer = setTimeout(() => this.finish({ kind: 'hangup', reason: 'maximum call length' }), 60_000).unref();
     }, this.timing.maxCallMs - 60_000).unref();
     this.startSilenceTimer();
+  }
+
+  /** What the model is told about the caller's access. Never the principal id, never the scopes' contents beyond names. */
+  private identityNote(): string {
+    const id = this.identity;
+    if (id.mode === 'business_pending') {
+      return 'This number is on the business’s approved list, but that is not proof of who is calling. Treat them as a member of the public until they approve this call in their app with verify_business_caller, which you should offer only if they ask for something private.';
+    }
+    if (id.mode === 'business_verified') {
+      return `The caller is verified as ${id.displayName ?? 'an approved business caller'}${id.role ? ` (${id.role})` : ''} for this call. They may use: ${id.scopes.join(', ') || 'nothing private'}.`;
+    }
+    return 'Treat the caller as a member of the public: public information, and only their own records once verified.';
   }
 
   handle(msg: InboundMessage) {
@@ -200,7 +267,7 @@ export class CallSession {
         return this.onDtmf(msg.digit);
       case 'error':
         console.warn(`[relay ${this.callSid}] ${msg.description}`);
-        this.deps.events.publish({ kind: 'relay.error', callSid: this.callSid, description: msg.description });
+        this.publish({ kind: 'relay.error', callSid: this.callSid, description: msg.description });
         return;
       default:
         return;
@@ -223,7 +290,7 @@ export class CallSession {
     this.lastCallerFinalAt = Date.now();
     this.policy.callerTurns++;
     this.transcript.push({ who: 'Caller', text: said });
-    this.deps.events.publish({ kind: 'caller.said', callSid: this.callSid, text: said });
+    this.publish({ kind: 'caller.said', callSid: this.callSid, text: said });
     if (this.fallback) {
       void this.continueFallback(said);
       return;
@@ -313,10 +380,10 @@ export class CallSession {
       let result: ModelResult;
       try {
         result = await this.deps.model.respond({
-          instructions: instructionsFor(this.active, this.business),
-          tools: toolSpecsFor(this.active),
+          instructions: this.workforce.instructionsFor(this.active),
+          tools: toolSpecsFor(this.workforce, this.active),
           input: this.history,
-          cacheKey: `${this.business.id}:${this.active}`,
+          cacheKey: `${this.workforce.id}:${this.active}`,
           signal: turn.ac.signal,
           onText: (delta) => {
             for (const p of phrases.push(delta)) send(p, false);
@@ -346,7 +413,7 @@ export class CallSession {
       if (said) {
         this.speakingUntil = Math.max(Date.now(), this.speakingUntil) + this.speech(said);
         this.transcript.push({ who: this.employee.name, text: said });
-        this.deps.events.publish({ kind: 'employee.said', callSid: this.callSid, employee: this.active, name: this.employee.name, text: said });
+        this.publish({ kind: 'employee.said', callSid: this.callSid, employee: this.active, name: this.employee.name, text: said });
       }
       if (turn.heard !== undefined) this.contextNotes.push(`[Note: The caller cut you off. They only heard: "${turn.heard.trim()}"]`);
 
@@ -359,9 +426,11 @@ export class CallSession {
       // Act. Actions are never cancelled half-way: if the caller speaks meanwhile, we finish and then listen.
       turn.phase = 'acting';
       for (const call of result.calls) {
+        const by = this.employee.name;
         const output = await this.withHoldLines(() => executeTool(call, this.toolContext(), this.policy, this.approvalPort()));
         this.history.push({ type: 'function_call_output', call_id: call.callId, output: JSON.stringify(output.result) });
-        this.deps.events.publish({ kind: 'action', callSid: this.callSid, employee: this.employee.name, tool: call.name, summary: output.summary, permission: output.permission, outcome: output.outcome });
+        const reference = typeof output.result.reference === 'string' ? output.result.reference : undefined;
+        this.publish({ kind: 'action', callSid: this.callSid, employee: by, tool: call.name, summary: output.summary, permission: output.permission, decision: output.decision, outcome: output.outcome, reference });
       }
       this.turn = null;
       if (this.endPlan) {
@@ -383,7 +452,7 @@ export class CallSession {
       // Part of the answer reached the caller: keep exactly that, and note how much they heard.
       this.history.push({ role: 'assistant', content: said });
       this.transcript.push({ who: this.employee.name, text: said });
-      this.deps.events.publish({ kind: 'employee.said', callSid: this.callSid, employee: this.active, name: this.employee.name, text: said, interruptedAt: turn.heard });
+      this.publish({ kind: 'employee.said', callSid: this.callSid, employee: this.active, name: this.employee.name, text: said, interruptedAt: turn.heard });
       if (turn.heard !== undefined) this.contextNotes.push(`[Note: The caller cut you off. They only heard: "${turn.heard.trim()}"]`);
     } else if (step === 0) {
       // Nothing was said yet: take the question back so it's answered together with what the caller just added.
@@ -396,7 +465,7 @@ export class CallSession {
 
   private publishMetrics(startedAt: number, firstWordAt: number, interrupted: boolean) {
     if (!firstWordAt) return;
-    this.deps.events.publish({ kind: 'turn.metrics', callSid: this.callSid, firstWordMs: firstWordAt - startedAt, totalMs: Date.now() - startedAt, interrupted });
+    this.publish({ kind: 'turn.metrics', callSid: this.callSid, firstWordMs: firstWordAt - startedAt, totalMs: Date.now() - startedAt, interrupted });
   }
 
   /** Say something outside the model (filler, holding line, fallback). */
@@ -405,7 +474,7 @@ export class CallSession {
     this.socket.send({ type: 'text', token: text, last: true });
     this.speakingUntil = Math.max(Date.now(), this.speakingUntil) + this.speech(text);
     this.transcript.push({ who: this.employee.name, text });
-    this.deps.events.publish({ kind: 'employee.said', callSid: this.callSid, employee: this.active, name: this.employee.name, text });
+    this.publish({ kind: 'employee.said', callSid: this.callSid, employee: this.active, name: this.employee.name, text });
   }
 
   private async withHoldLines<T>(work: () => Promise<T>): Promise<T> {
@@ -431,56 +500,134 @@ export class CallSession {
   private switchVoice() {
     this.pendingVoiceSwitch = false;
     // A voice change applies to the next text sent, so it goes between replies (Twilio dynamic configuration).
-    this.socket?.send({ type: 'config', language: { ttsProvider: 'ElevenLabs', voice: this.business.voices[this.active] } });
+    if (!this.socket) {
+      this.pendingVoiceSwitch = true;
+      return;
+    }
+    this.socket.send({ type: 'config', language: { ttsProvider: 'ElevenLabs', voice: this.employee.voice } });
   }
 
-  private handoff(to: EmployeeId, note: string) {
+  private handoff(to: string, note: string) {
+    const e = this.workforce.employees[to];
+    if (!e) return;
     this.active = to;
     this.pendingVoiceSwitch = true;
-    const e = EMPLOYEES[to];
     this.contextNotes.push(`[Note: Handover to you, ${e.name}: ${note}]`);
-    this.deps.events.publish({ kind: 'employee.joined', callSid: this.callSid, employee: to, name: e.name, title: e.title, note });
+    this.publish({ kind: 'employee.joined', callSid: this.callSid, employee: to, name: e.name, title: e.title, note });
   }
 
   // ---------------------------------------------------------------- actions
 
-  private toolContext(): ToolContext {
+  private toolContext(activeEmployee = this.active): ToolContext {
     return {
-      business: this.business,
-      backend: this.deps.backend,
+      workforce: this.workforce,
       callSid: this.callSid,
       callerPhone: this.callerPhone,
-      activeEmployee: this.active,
-      verifiedCustomerId: this.verifiedCustomerId,
+      activeEmployee,
+      identity: this.identity,
       setVerifiedCustomer: (id) => {
-        this.verifiedCustomerId = id;
+        this.identity = { ...this.identity, customerId: id };
+        this.publish({ kind: 'identity.changed', callSid: this.callSid, mode: this.identity.mode, how: 'verified as a customer' });
       },
       handoff: (to, note) => this.handoff(to, note),
+      consult: (colleague, question) => this.consult(colleague, question),
       endCall: (reason) => {
         this.endPlan = { kind: 'hangup', reason };
       },
       transferToOwner: (summary) => {
-        if (!this.deps.ownerPhone) return { willTry: false, reason: `There's no number set up for ${this.business.ownerName}.` };
-        const { weekday, hour } = localParts(this.now(), this.business.timezone);
-        const h = this.business.transferHours;
-        if (!h.days.includes(weekday) || hour < h.start || hour >= h.end) return { willTry: false, reason: `${this.business.ownerName} isn't available right now (outside working hours).` };
+        const r = this.workforce.transferCheck(this.now());
+        if (!r.ok) return { willTry: false, reason: r.reason };
         this.endPlan = { kind: 'transfer', summary };
         return { willTry: true };
       },
-      sendSms: (to, body) => this.deps.sms.send(to, body, this.callSid),
-      notifyOwner: (body) => (this.deps.ownerPhone ? this.deps.sms.send(this.deps.ownerPhone, body, this.callSid) : Promise.resolve({ sent: false })),
+      verifyBusinessCaller: () => this.verifyBusinessCaller(),
     };
+  }
+
+  /**
+   * Silent consultation: a colleague answers one question with their own instructions and read-only actions, under
+   * the caller's identity (never more access than the caller already has). The caller keeps hearing the same voice.
+   */
+  private async consult(colleagueId: string, question: string): Promise<{ ok: boolean; answer?: string; error?: string }> {
+    const colleague = this.workforce.employees[colleagueId];
+    const from = this.active;
+    if (!colleague) return { ok: false, error: 'That colleague is not on this team.' };
+    if (!colleague.available) return { ok: false, error: `${colleague.name} can't help right now: ${colleague.unavailableReason ?? 'unavailable'}.` };
+    if (colleagueId === from) return { ok: false, error: 'That is you.' };
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), this.timing.consultMs);
+    const input: HistoryItem[] = [
+      {
+        role: 'user',
+        content:
+          `[Note: ${this.employee.name} (${this.employee.title}) is on a call and asks you a quick question. Answer in one or two plain sentences ` +
+          `that ${this.employee.name} can pass on. Only state what your actions return. ${this.identityNote()}]\n${question}`,
+      },
+    ];
+    let answer = '';
+    try {
+      for (let step = 0; step < 3; step++) {
+        const result = await this.deps.model.respond({
+          instructions: this.workforce.instructionsFor(colleagueId),
+          tools: toolSpecsFor(this.workforce, colleagueId, { consulting: true }),
+          input,
+          cacheKey: `${this.workforce.id}:${colleagueId}:consult`,
+          signal: ac.signal,
+          onText: () => {},
+        });
+        input.push(...result.outputItems);
+        answer = result.text.trim();
+        if (!result.calls.length) break;
+        for (const call of result.calls) {
+          const out = await executeTool(call, this.toolContext(colleagueId), this.policy, this.approvalPort(), { consulting: true });
+          input.push({ type: 'function_call_output', call_id: call.callId, output: JSON.stringify(out.result) });
+          this.publish({ kind: 'action', callSid: this.callSid, employee: colleague.name, tool: call.name, summary: out.summary, permission: out.permission, decision: out.decision, outcome: out.outcome });
+        }
+      }
+    } catch (e) {
+      this.publish({ kind: 'agent.consulted', callSid: this.callSid, from, to: colleagueId, name: colleague.name, question, answered: false });
+      return { ok: false, error: ac.signal.aborted ? `${colleague.name} is taking too long. Offer a call back with the answer.` : `${colleague.name} couldn't be reached.` };
+    } finally {
+      clearTimeout(timer);
+    }
+    this.publish({ kind: 'agent.consulted', callSid: this.callSid, from, to: colleagueId, name: colleague.name, question, answered: !!answer });
+    return answer ? { ok: true, answer } : { ok: false, error: `${colleague.name} didn't have an answer.` };
+  }
+
+  /** Step-up for a number on the approved list: the person approves this exact call in the signed-in app. */
+  private async verifyBusinessCaller(): Promise<{ status: 'verified' | 'denied' | 'pending' | 'unavailable'; next?: string }> {
+    if (this.identity.mode === 'business_verified') return { status: 'verified', next: 'They are already verified. Carry on.' };
+    if (this.identity.mode !== 'business_pending' || !this.workforce.verifyBusinessCaller) {
+      return { status: 'unavailable', next: 'This caller can’t be verified as a business user on this line. Help with public information or take a message.' };
+    }
+    this.holdLinesOverride = ['Still waiting for the approval in your app.', 'Just waiting for that to come through.'];
+    let r: CallerIdentity | null | 'pending';
+    try {
+      r = await this.workforce.verifyBusinessCaller(this.identity, this.callSid, this.timing.verifyWaitMs);
+    } catch {
+      // Verification services down: fail closed.
+      r = null;
+    } finally {
+      this.holdLinesOverride = null;
+    }
+    if (r === 'pending') return { status: 'pending', next: 'The approval hasn’t come through. Offer to try again, or to help with something public.' };
+    if (!r || r.mode !== 'business_verified') {
+      this.publish({ kind: 'identity.changed', callSid: this.callSid, mode: this.identity.mode, how: 'app approval declined or failed' });
+      return { status: 'denied', next: 'It wasn’t approved. Say you can only help with public information on this call, and offer a message.' };
+    }
+    this.identity = r;
+    this.publish({ kind: 'identity.changed', callSid: this.callSid, mode: r.mode, role: r.role, how: 'approved in the app' });
+    this.contextNotes.push(`[Note: ${this.identityNote()}]`);
+    return { status: 'verified', next: `Thank ${r.displayName ?? 'them'} and carry on with what they asked.` };
   }
 
   private approvalPort(): ApprovalPort {
     return {
       request: async (summary, runLater) => {
         const approval = this.deps.approvals.create({ callSid: this.callSid, employee: this.employee.name, summary });
-        this.deps.events.publish({ kind: 'approval.requested', callSid: this.callSid, id: approval.id, code: approval.code, summary, employee: this.employee.name });
-        if (this.deps.ownerPhone) {
-          await this.deps.sms.send(this.deps.ownerPhone, `${this.business.name}: ${this.employee.name} (${this.employee.title}) asks: ${summary}. Reply YES ${approval.code} or NO ${approval.code}.`, this.callSid);
-        }
-        const owner = this.business.ownerName;
+        this.publish({ kind: 'approval.requested', callSid: this.callSid, id: approval.id, summary, employee: this.employee.name });
+        await this.workforce.requestApproval({ id: approval.id, code: approval.code, summary, employee: `${this.employee.name} (${this.employee.title})` }, this.callSid).catch((e) => console.warn(`[session ${this.callSid}] approval request not sent`, e));
+        const owner = this.workforce.ownerName;
         this.holdLinesOverride = [`Still waiting to hear back from ${owner}.`, `${owner}'s got the request, bear with me.`];
         const decision = await this.deps.approvals.wait(approval.id, this.timing.approvalWaitMs).finally(() => {
           this.holdLinesOverride = null;
@@ -500,19 +647,16 @@ export class CallSession {
     if (!this.ended) {
       this.triggerNotes.push(
         ok
-          ? `[Note: ${this.business.ownerName} has just approved: ${summary}. It's done. Tell the caller now, briefly.]`
+          ? `[Note: ${this.workforce.ownerName} has just approved: ${summary}. It's done. Tell the caller now, briefly.]`
           : decision === 'approved'
-            ? `[Note: ${this.business.ownerName} approved "${summary}" but it failed: ${String(result?.error ?? 'unknown error')}. Apologise and offer a call back.]`
-            : `[Note: ${this.business.ownerName} has declined: ${summary}. Tell the caller kindly that ${this.business.ownerName} will be in touch.]`,
+            ? `[Note: ${this.workforce.ownerName} approved "${summary}" but it failed: ${String(result?.error ?? 'unknown error')}. Apologise and offer a call back.]`
+            : `[Note: ${this.workforce.ownerName} has declined: ${summary}. Tell the caller kindly that ${this.workforce.ownerName} will be in touch.]`,
       );
       // If the caller is mid-reply, this is picked up straight after; if the line is quiet, we speak up now.
       this.schedule();
     } else if (this.callerPhone) {
-      await this.deps.sms.send(
-        this.callerPhone,
-        ok ? `${this.business.name}: good news, ${this.business.ownerName} has approved this: ${summary}.` : `${this.business.name}: ${this.business.ownerName} will be in touch about your request.`,
-        this.callSid,
-      );
+      const w = this.workforce;
+      await w.textCaller(this.callerPhone, ok ? `${w.businessName}: good news, ${w.ownerName} has approved this: ${summary}.` : `${w.businessName}: ${w.ownerName} will be in touch about your request.`, this.callSid);
     }
   }
 
@@ -543,7 +687,7 @@ export class CallSession {
   private startFallback(_why: string) {
     // The model is unavailable. Don't leave the caller in silence: take a message the old-fashioned way.
     this.fallback = { step: 'name' };
-    this.say(`Sorry, I'm having a problem on my side. I'll make sure ${this.business.ownerName} gets your message. Can I take your name?`);
+    this.say(`Sorry, I'm having a problem on my side. I'll make sure ${this.workforce.ownerName} gets your message. Can I take your name?`);
   }
 
   private async continueFallback(said: string) {
@@ -558,9 +702,9 @@ export class CallSession {
       f.step = 'message';
       this.say('And what would you like me to pass on?');
     } else {
-      const m = await this.deps.backend.takeMessage({ name: f.name ?? 'Caller', callbackNumber: f.number || this.callerPhone, message: said, urgent: false }).catch(() => null);
-      if (this.deps.ownerPhone) await this.deps.sms.send(this.deps.ownerPhone, `Message from ${f.name} (${f.number || this.callerPhone}): ${said}`, this.callSid);
-      this.say(m ? `Got it. ${this.business.ownerName} will call you back as soon as possible. Thanks for calling, goodbye.` : `Thanks. ${this.business.ownerName} will call you back. Goodbye.`);
+      const m = await this.workforce.takeMessage({ name: f.name ?? 'Caller', callbackNumber: f.number || this.callerPhone, message: said, urgent: false }, this.callSid).catch(() => false);
+      const owner = this.workforce.ownerName;
+      this.say(m ? `Got it. ${owner} will call you back as soon as possible. Thanks for calling, goodbye.` : `Thanks. ${owner} will call you back. Goodbye.`);
       await this.finish({ kind: 'hangup', reason: 'message taken (fallback)' });
     }
   }
@@ -572,15 +716,15 @@ export class CallSession {
     this.endPlan = null;
     this.clearSilenceTimer();
     if (this.wrapUpTimer) clearTimeout(this.wrapUpTimer);
-    if (plan.kind === 'transfer' && this.deps.ownerPhone) {
-      await this.deps.sms.send(this.deps.ownerPhone, `Call coming through from ${this.callerPhone || 'a withheld number'}: ${plan.summary}`, this.callSid);
+    if (plan.kind === 'transfer') {
+      await this.workforce.notifyOwner(`Call coming through from ${this.callerPhone || 'a withheld number'}: ${plan.summary}`, this.callSid).catch(() => null);
     }
     // Hang up (or hand over) only once the goodbye has been heard. Nothing else waits on this.
     const wait = Math.min(Math.max(0, this.speakingUntil - Date.now()), 12_000);
     const handoffData = plan.kind === 'transfer' ? { action: 'transfer', summary: plan.summary } : { action: 'hangup', reason: plan.reason };
     setTimeout(() => {
       this.socket?.send({ type: 'end', handoffData: JSON.stringify(handoffData) });
-      this.deps.events.publish({ kind: 'call.ended', callSid: this.callSid, reason: plan.kind === 'transfer' ? 'transferred to the owner' : plan.reason });
+      this.publish({ kind: 'call.ended', callSid: this.callSid, reason: plan.kind === 'transfer' ? 'transferred to the owner' : plan.reason });
       if (plan.kind === 'hangup') void this.summarise();
     }, wait);
   }
@@ -592,7 +736,7 @@ export class CallSession {
     this.turn?.ac.abort();
     if (!this.ended) {
       this.ended = true;
-      this.deps.events.publish({ kind: 'call.ended', callSid: this.callSid, reason });
+      this.publish({ kind: 'call.ended', callSid: this.callSid, reason });
       void this.summarise();
     }
   }
@@ -604,8 +748,8 @@ export class CallSession {
     try {
       const text = this.transcript.map((t) => `${t.who}: ${t.text}`).join('\n');
       const summary = await this.deps.summarise(text);
-      this.deps.events.publish({ kind: 'call.summary', callSid: this.callSid, summary });
-      if (this.deps.ownerPhone) await this.deps.sms.send(this.deps.ownerPhone, `Call summary: ${summary}`, this.callSid);
+      this.publish({ kind: 'call.summary', callSid: this.callSid, summary });
+      await this.workforce.notifyOwner(`Call summary: ${summary}`, this.callSid);
     } catch (e) {
       console.warn(`[session ${this.callSid}] summary failed`, e instanceof Error ? e.message : e);
     }

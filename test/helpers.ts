@@ -1,12 +1,14 @@
-import { ApprovalBroker } from '../src/approvals/broker.js';
-import type { FunctionCall, ModelRequest, ModelResult, VoiceModel } from '../src/agent/model.js';
-import { ModelUnavailable } from '../src/agent/model.js';
-import { MemoryBackend } from '../src/business/backend.js';
-import { DEMO_BUSINESS } from '../src/business/demo.js';
-import { EventBus, type CallEvent } from '../src/lib/events.js';
+import { ApprovalBroker } from '../src/actions/approvals.js';
+import type { FunctionCall, ModelRequest, ModelResult, VoiceModel } from '../src/agents/model.js';
+import { ModelUnavailable } from '../src/agents/model.js';
+import { EventBus, type StampedEvent } from '../src/events/events.js';
 import type { SmsSender } from '../src/lib/sms.js';
-import type { OutboundMessage, RelaySocket, Setup } from '../src/relay/protocol.js';
-import { CallSession, type Timing } from '../src/relay/session.js';
+import type { Workforce } from '../src/orchestration/types.js';
+import { CallSession, type Timing } from '../src/realtime/session.js';
+import type { OutboundMessage, RelaySocket, Setup } from '../src/telephony/twilio/protocol.js';
+import { MemoryBackend } from '../demo/northgate/backend.js';
+import { DEMO_BUSINESS } from '../demo/northgate/demo.js';
+import { northgateWorkforce } from '../demo/northgate/workforce.js';
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -77,24 +79,26 @@ export class FakeSms implements SmsSender {
   }
 }
 
-export const FAST: Partial<Timing> = { fillerMs: 10_000, phraseFlushMs: 5, silenceMs: 60_000, approvalWaitMs: 200, firstHoldMs: 10_000, holdEveryMs: 10_000, wordsPerSecond: 1_000, connectLeadMs: 0 };
+export const FAST: Partial<Timing> = { fillerMs: 10_000, phraseFlushMs: 5, silenceMs: 60_000, approvalWaitMs: 200, firstHoldMs: 10_000, holdEveryMs: 10_000, wordsPerSecond: 1_000, connectLeadMs: 0, verifyWaitMs: 300, consultMs: 2_000 };
 
 export function setupMessage(from = '+447700900999', extra: Partial<Setup> = {}): Setup {
   return { type: 'setup', sessionId: 'VX1', callSid: 'CA1', from, to: '+443330000000', customParameters: {}, ...extra } as Setup;
 }
 
-export async function startCall(steps: Step[], opts: { from?: string; timing?: Partial<Timing>; ownerPhone?: string } = {}) {
+export async function startCall(steps: Step[], opts: { from?: string; timing?: Partial<Timing>; ownerPhone?: string; tweak?: (w: Workforce) => void } = {}) {
   const model = new ScriptedModel(steps);
   const socket = new FakeSocket();
   const sms = new FakeSms();
   const events = new EventBus();
   const approvals = new ApprovalBroker();
   const backend = new MemoryBackend(DEMO_BUSINESS);
-  const seen: CallEvent[] = [];
-  events.on('event', (e: CallEvent) => seen.push(e));
-  const session = new CallSession('CA1', { backend, model, approvals, events, sms, ownerPhone: opts.ownerPhone ?? '+447700900000', timing: { ...FAST, ...opts.timing } });
+  const workforce = northgateWorkforce({ backend, sms, ownerPhone: opts.ownerPhone ?? '+447700900000', approvals });
+  opts.tweak?.(workforce);
+  const seen: StampedEvent[] = [];
+  events.on('event', (e: StampedEvent) => seen.push(e));
+  const session = new CallSession('CA1', { workforce, model, approvals, events, timing: { ...FAST, ...opts.timing } });
   await session.attach(socket, setupMessage(opts.from));
-  return { session, model, socket, sms, events, seen, approvals, backend };
+  return { session, model, socket, sms, events, seen, approvals, backend, workforce };
 }
 
 export const say = (session: CallSession, text: string) => session.handle({ type: 'prompt', voicePrompt: text, last: true } as never);

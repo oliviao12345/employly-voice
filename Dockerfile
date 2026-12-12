@@ -7,6 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --include=dev
 COPY tsconfig.json ./
 COPY src ./src
+COPY demo ./demo
 EXPOSE 8080
 USER node
-CMD ["npx", "tsx", "src/server.ts"]
+CMD ["npx", "tsx", "demo/server.ts"]

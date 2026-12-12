@@ -2,14 +2,8 @@
 export const EMPLOYEE_IDS = ['receptionist', 'assistant', 'accounts', 'customer_service', 'sales'] as const;
 export type EmployeeId = (typeof EMPLOYEE_IDS)[number];
 
-/**
- * How much freedom an action has. Enforced in code (policy/permissions.ts), never left to the prompt.
- * - auto: the employee just does it.
- * - confirm: the employee must read the details back and hear the caller agree, in a later turn, first.
- * - owner: the owner must approve (text message or dashboard). The call carries on while they decide.
- * - blocked: never done on a call; the employee explains and offers a message instead.
- */
-export type PermissionLevel = 'auto' | 'confirm' | 'owner' | 'blocked';
+import type { PermissionLevel } from '../../src/orchestration/types.js';
+export type { PermissionLevel };
 
 export interface Service {
   id: string;

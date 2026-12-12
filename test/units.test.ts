@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ApprovalBroker } from '../src/approvals/broker.js';
-import { MemoryBackend, zonedIso } from '../src/business/backend.js';
-import { DEMO_BUSINESS } from '../src/business/demo.js';
+import { ApprovalBroker } from '../src/actions/approvals.js';
+import { parametersFor } from '../src/actions/gateway.js';
+import { MemoryBackend, zonedIso } from '../demo/northgate/backend.js';
+import { DEMO_BUSINESS } from '../demo/northgate/demo.js';
+import { northgateWorkforce } from '../demo/northgate/workforce.js';
 import { elevenLabsVoice } from '../src/lib/voice.js';
 import { numberToWords, spokenDateTime, spokenInvoiceNumber, spokenMoney, spokenPhone, spokenTime } from '../src/lib/spoken.js';
-import { RepeatGuard } from '../src/agent/model.js';
-import { parseInbound } from '../src/relay/protocol.js';
-import { PhraseBuffer, cleanForSpeech } from '../src/relay/speech.js';
-import { conversationRelayTwiml } from '../src/relay/twiml.js';
-import { TOOLS, parametersFor } from '../src/workforce/tools.js';
+import { RepeatGuard } from '../src/agents/model.js';
+import { parseInbound } from '../src/telephony/twilio/protocol.js';
+import { PhraseBuffer, cleanForSpeech } from '../src/realtime/speech.js';
+import { conversationRelayTwiml } from '../src/telephony/twilio/twiml.js';
 
 describe('spoken English', () => {
   it('numbers, money and times', () => {
@@ -62,7 +63,7 @@ describe('voices', () => {
 
 describe('TwiML', () => {
   it('connects to Conversation Relay with natural-conversation settings, escaped', () => {
-    const x = conversationRelayTwiml({ relayUrl: 'wss://x.test/relay', actionUrl: 'https://x.test/a', business: DEMO_BUSINESS, greeting: 'Hi & "welcome"', parameters: { greeting: 'Hi & "welcome"' }, turnDetection: true, echoFiltering: true });
+    const x = conversationRelayTwiml({ relayUrl: 'wss://x.test/relay', actionUrl: 'https://x.test/a', voice: DEMO_BUSINESS.voices.receptionist, hints: DEMO_BUSINESS.speechHints, greeting: 'Hi & "welcome"', parameters: { greeting: 'Hi & "welcome"' }, turnDetection: true, echoFiltering: true });
     assert.match(x, /<Connect action="https:\/\/x.test\/a"><ConversationRelay url="wss:\/\/x.test\/relay"/);
     assert.match(x, /welcomeGreeting="Hi &amp; &quot;welcome&quot;"/);
     for (const a of ['ttsProvider="ElevenLabs"', 'transcriptionProvider="Deepgram"', 'interruptSensitivity="medium"', 'turnDetection="true"', 'dtmfDetection="true"', 'applicationReconnect="true"', 'echoPromptFiltering="true"']) assert.ok(x.includes(a), a);
@@ -120,7 +121,8 @@ describe('business data', () => {
 
 describe('tools', () => {
   it('every action has a strict schema OpenAI accepts', () => {
-    for (const t of TOOLS) {
+    const w = northgateWorkforce({ backend: new MemoryBackend(DEMO_BUSINESS), sms: { send: async () => ({ sent: false }) }, ownerPhone: '', approvals: new ApprovalBroker() });
+    for (const t of w.tools) {
       const p = parametersFor(t) as { type: string; additionalProperties: boolean; required?: string[]; properties: Record<string, unknown> };
       assert.equal(p.type, 'object', t.name);
       assert.equal(p.additionalProperties, false, t.name);

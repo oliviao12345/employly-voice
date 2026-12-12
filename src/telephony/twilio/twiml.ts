@@ -1,5 +1,3 @@
-import type { BusinessProfile } from '../business/types.js';
-
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 const attrs = (o: Record<string, string | number | boolean | undefined>) =>
@@ -11,7 +9,10 @@ const attrs = (o: Record<string, string | number | boolean | undefined>) =>
 export interface RelayOptions {
   relayUrl: string;
   actionUrl: string;
-  business: BusinessProfile;
+  /** The answering employee's Conversation Relay voice string. */
+  voice: string;
+  /** Words the speech recogniser should expect (business name, products, local places). */
+  hints: string[];
   /** Spoken by Twilio the moment the call connects. Omitted when resuming a call. */
   greeting?: string;
   parameters?: Record<string, string>;
@@ -32,12 +33,12 @@ export function conversationRelayTwiml(o: RelayOptions): string {
     welcomeGreetingInterruptible: o.greeting ? 'speech' : undefined,
     language: 'en-GB',
     ttsProvider: 'ElevenLabs',
-    voice: o.business.voices.receptionist,
+    voice: o.voice,
     // Let ElevenLabs normalise anything the text shaping missed (numbers, abbreviations).
     elevenlabsTextNormalization: 'on',
     transcriptionProvider: 'Deepgram',
     speechModel: 'nova-3-general',
-    hints: o.business.speechHints.join(','),
+    hints: o.hints.join(','),
     // Speech or keypad can interrupt, but not a cough: medium needs a confident, real utterance.
     interruptible: 'any',
     interruptSensitivity: 'medium',
