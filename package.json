@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "description": "One phone call, a whole AI workforce: the Employly voice engine on Twilio Conversation Relay",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
+    "simulate": "tsx scripts/simulate.ts"
   },
   "license": "MIT",
   "type": "module",

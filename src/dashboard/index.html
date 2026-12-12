@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Employly Voice · Live calls</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --ink: #16181d; --muted: #6b7280; --line: #e7e7e3;
+    --accent: #4f46e5; --accent-soft: #eef2ff; --good: #059669; --good-soft: #ecfdf5; --warn: #b45309; --warn-soft: #fffbeb; --bad: #b91c1c; --bad-soft: #fef2f2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --card: #171a21; --ink: #f2f3f5; --muted: #9aa1ad; --line: #262a33; --accent: #818cf8; --accent-soft: #1e1b4b; --good: #34d399; --good-soft: #052e22; --warn: #fbbf24; --warn-soft: #2a1f05; --bad: #f87171; --bad-soft: #2a0b0b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Manrope, system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 20px 28px; display: flex; align-items: baseline; gap: 12px; border-bottom: 1px solid var(--line); background: var(--card); }
+  header h1 { font-size: 18px; margin: 0; font-weight: 700; }
+  header .sub { color: var(--muted); font-size: 14px; }
+  .live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 6px; }
+  .live-dot.on { background: #ef4444; box-shadow: 0 0 0 0 rgba(239,68,68,.6); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
+  main { display: grid; grid-template-columns: 260px 1fr 340px; gap: 20px; padding: 20px 28px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .calls button { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; font: inherit; cursor: pointer; }
+  .calls button.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .calls .who { font-weight: 600; font-size: 14px; }
+  .calls .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .team { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+  .person { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; border: 1px solid var(--line); font-size: 13px; transition: all .25s; opacity: .55; }
+  .person .av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; font-size: 13px; }
+  .person.on { opacity: 1; border-color: var(--accent); background: var(--accent-soft); }
+  .person.on .av { box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 5px var(--accent); }
+  .person small { color: var(--muted); display: block; font-size: 11px; }
+  .transcript { display: flex; flex-direction: column; gap: 10px; max-height: 62vh; overflow-y: auto; padding-right: 4px; }
+  .line { max-width: 82%; padding: 10px 14px; border-radius: 14px; font-size: 15px; line-height: 1.45; }
+  .line .name { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 3px; text-transform: uppercase; letter-spacing: .05em; }
+  .line.caller { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+  .line.caller .name { color: rgba(255,255,255,.8); }
+  .line.agent { align-self: flex-start; background: var(--bg); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .line.note { align-self: center; background: transparent; color: var(--muted); font-size: 13px; padding: 2px 8px; }
+  .cut { color: var(--muted); text-decoration: line-through; }
+  .approval { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .approval p { margin: 0 0 4px; font-weight: 600; }
+  .approval .small { font-size: 12px; color: var(--muted); margin-bottom: 10px; font-weight: 400; }
+  .approval .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 700; cursor: pointer; }
+  .btn.primary { background: var(--good); color: #fff; }
+  .btn.quiet { background: transparent; border: 1px solid var(--line); color: var(--ink); }
+  .action { border-left: 3px solid var(--line); padding: 6px 0 6px 10px; margin-bottom: 10px; font-size: 13px; }
+  .action .what { font-weight: 600; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 8px; margin-top: 4px; }
+  .b-auto { background: var(--good-soft); color: var(--good); } .b-confirm { background: var(--accent-soft); color: var(--accent); }
+  .b-owner { background: var(--warn-soft); color: var(--warn); } .b-blocked { background: var(--bad-soft); color: var(--bad); }
+  .stats { display: flex; gap: 16px; margin-bottom: 16px; }
+  .stat { flex: 1; }
+  .stat b { display: block; font-size: 22px; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .empty { color: var(--muted); font-size: 14px; }
+  .summary { white-space: pre-wrap; font-size: 14px; line-height: 1.5; }
+  .sms { font-size: 12px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span id="dot" class="live-dot"></span>Live calls</h1>
+  <span class="sub" id="biz"></span>
+</header>
+<main>
+  <section class="card calls">
+    <h2>Calls</h2>
+    <div id="calls"><p class="empty">No calls yet. Ring the business number and it appears here.</p></div>
+  </section>
+  <section class="card">
+    <div class="team" id="team"></div>
+    <div class="transcript" id="transcript"><p class="empty">Choose a call to follow it live.</p></div>
+  </section>
+  <section>
+    <div id="approvals"></div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="stats">
+        <div class="stat"><b id="firstword">–</b><span>to first word</span></div>
+        <div class="stat"><b id="interrupts">0</b><span>times cut in</span></div>
+      </div>
+      <h2>What the team did</h2>
+      <div id="actions"><p class="empty">Nothing yet.</p></div>
+    </div>
+    <div class="card" id="summaryCard" hidden><h2>After the call</h2><div class="summary" id="summary"></div></div>
+  </section>
+</main>
+<script>
+const BUSINESS = __BUSINESS__;
+const token = new URLSearchParams(location.search).get('token');
+const COLOURS = { receptionist: '#4f46e5', assistant: '#0891b2', accounts: '#059669', customer_service: '#db2777', sales: '#d97706' };
+const LEVEL = { auto: ['Done straight away', 'b-auto'], confirm: ['Caller confirmed first', 'b-confirm'], owner: ['Needs your OK', 'b-owner'], blocked: ['Not allowed on calls', 'b-blocked'] };
+const calls = new Map();
+let selected = null;
+document.getElementById('biz').textContent = BUSINESS.name;
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const fmtNum = (n) => n.startsWith('+44') ? '0' + n.slice(3).replace(/(\d{4})(\d{3})(\d+)/, '$1 $2 $3') : n;
+
+function call(sid) {
+  if (!calls.has(sid)) calls.set(sid, { sid, from: '', known: '', live: true, active: 'receptionist', lines: [], actions: [], approvals: new Map(), sms: [], firstWords: [], interrupts: 0, summary: '' });
+  return calls.get(sid);
+}
+
+function onEvent(e) {
+  const c = call(e.callSid || selected || '');
+  switch (e.kind) {
+    case 'call.started': c.from = e.from; c.known = e.knownCaller || ''; c.live = true; if (!selected || !calls.get(selected)?.live) selected = e.callSid; break;
+    case 'call.ended': c.live = false; c.lines.push({ note: `Call ended: ${e.reason}` }); break;
+    case 'caller.said': c.lines.push({ caller: true, text: e.text }); break;
+    case 'employee.said': c.lines.push({ who: e.employee, name: e.name, text: e.text, cut: e.interruptedAt }); if (e.interruptedAt !== undefined) c.interrupts++; break;
+    case 'employee.joined': c.active = e.employee; c.lines.push({ note: `${e.name}, ${e.title}, joined the call` }); break;
+    case 'action': c.actions.unshift(e); break;
+    case 'approval.requested': c.approvals.set(e.id, { ...e, status: 'waiting' }); break;
+    case 'approval.decided': { const a = c.approvals.get(e.id); if (a) a.status = e.decision; c.lines.push({ note: `${BUSINESS.owner} ${e.decision === 'approved' ? 'approved' : 'declined'} (${e.by})` }); break; }
+    case 'sms': c.sms.push(e); break;
+    case 'turn.metrics': c.firstWords.push(e.firstWordMs); if (e.interrupted) c.interrupts += 0; break;
+    case 'call.summary': c.summary = e.summary; break;
+  }
+  render();
+}
+
+function render() {
+  const live = [...calls.values()].some((c) => c.live);
+  document.getElementById('dot').className = 'live-dot' + (live ? ' on' : '');
+  const list = document.getElementById('calls');
+  list.replaceChildren();
+  if (!calls.size) list.append(el('p', 'empty', 'No calls yet. Ring the business number and it appears here.'));
+  for (const c of [...calls.values()].reverse()) {
+    const b = el('button', c.sid === selected ? 'sel' : '');
+    b.append(el('div', 'who', c.known || fmtNum(c.from) || 'Withheld number'), el('div', 'meta', c.live ? 'On the call now' : 'Finished'));
+    b.onclick = () => { selected = c.sid; render(); };
+    list.append(b);
+  }
+  const c = calls.get(selected);
+  const team = document.getElementById('team');
+  team.replaceChildren(...BUSINESS.team.map((p) => {
+    const d = el('div', 'person' + (c && c.active === p.id && c.live ? ' on' : ''));
+    const av = el('div', 'av', p.name[0]); av.style.background = COLOURS[p.id];
+    const t = el('div'); t.append(el('div', '', p.name), el('small', '', p.title));
+    d.append(av, t); return d;
+  }));
+  const tr = document.getElementById('transcript');
+  tr.replaceChildren();
+  if (!c) { tr.append(el('p', 'empty', 'Choose a call to follow it live.')); }
+  else for (const l of c.lines) {
+    if (l.note) { tr.append(el('div', 'line note', l.note)); continue; }
+    const d = el('div', 'line ' + (l.caller ? 'caller' : 'agent'));
+    const n = el('div', 'name', l.caller ? 'Caller' : l.name);
+    if (!l.caller) n.style.color = COLOURS[l.who];
+    d.append(n);
+    if (l.cut !== undefined && l.cut) {
+      const heard = l.text.indexOf(l.cut) === 0 ? l.cut : l.cut;
+      d.append(el('span', '', heard), el('span', 'cut', l.text.slice(heard.length)));
+    } else d.append(el('span', '', l.text));
+    tr.append(d);
+  }
+  tr.scrollTop = tr.scrollHeight;
+  const ap = document.getElementById('approvals');
+  ap.replaceChildren();
+  for (const a of c ? c.approvals.values() : []) {
+    if (a.status !== 'waiting') continue;
+    const box = el('div', 'approval');
+    box.append(el('p', '', `${a.employee} is asking: ${a.summary}`), el('div', 'small', `The caller is on the line now. You can also reply YES ${a.code} or NO ${a.code} by text.`));
+    const btns = el('div', 'btns');
+    const yes = el('button', 'btn primary', 'Approve'); yes.onclick = () => decide(a.id, 'approved');
+    const no = el('button', 'btn quiet', 'Decline'); no.onclick = () => decide(a.id, 'declined');
+    btns.append(yes, no); box.append(btns); ap.append(box);
+  }
+  const acts = document.getElementById('actions');
+  acts.replaceChildren();
+  if (!c || !c.actions.length) acts.append(el('p', 'empty', 'Nothing yet.'));
+  else for (const a of c.actions) {
+    const d = el('div', 'action');
+    const [label, cls] = LEVEL[a.permission] || [a.permission, 'b-auto'];
+    d.append(el('div', 'what', a.summary), el('div', '', `${a.employee}: ${a.outcome}`), el('span', 'badge ' + cls, label));
+    acts.append(d);
+  }
+  for (const s of c ? c.sms : []) acts.append(el('div', 'sms', `${s.sent ? 'Text sent' : 'Text prepared (texts are off)'} to ${fmtNum(s.to)}: ${s.body}`));
+  const fw = c?.firstWords || [];
+  const sorted = [...fw].sort((a, b) => a - b);
+  document.getElementById('firstword').textContent = sorted.length ? (sorted[Math.floor(sorted.length / 2)] / 1000).toFixed(1) + 's' : '–';
+  document.getElementById('interrupts').textContent = c ? c.interrupts : 0;
+  const sc = document.getElementById('summaryCard');
+  sc.hidden = !c?.summary; document.getElementById('summary').textContent = c?.summary || '';
+}
+
+async function decide(id, decision) {
+  const r = await fetch(`/dashboard/approvals/${id}?token=${encodeURIComponent(token)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision }) });
+  if (!r.ok && r.status !== 409) alert('That didn’t go through. Try again.');
+}
+
+const es = new EventSource(`/dashboard/events?token=${encodeURIComponent(token)}`);
+es.onmessage = (m) => onEvent(JSON.parse(m.data));
+render();
+</script>
+</body>
+</html>
