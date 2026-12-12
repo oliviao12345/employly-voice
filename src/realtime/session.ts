@@ -221,6 +221,7 @@ export class CallSession {
         this.pendingVoiceSwitch = this.active !== this.workforce.first;
         this.triggerNotes.push(`[Note: You tried to put the caller through to ${this.workforce.ownerName} but there was no answer. Apologise briefly, say ${this.workforce.ownerName} has their details, and offer to take a message or help with anything else.]`);
       }
+      this.scheduleWrapUp();
       this.schedule();
       if (!this.loop) this.startSilenceTimer();
       return;
@@ -236,12 +237,19 @@ export class CallSession {
     this.contextNotes.push(`[Note: ${opening.note} ${this.identityNote()} You greeted them with: "${greeting}"]`);
     this.publish({ kind: 'call.started', callSid: this.callSid, from: setup.from, knownCaller: opening.knownCaller, mode: this.identity.mode });
     this.publish({ kind: 'employee.said', callSid: this.callSid, employee: receptionist.id, name: receptionist.name, text: greeting });
+    this.scheduleWrapUp();
+    this.startSilenceTimer();
+  }
+
+  /** The call's length limit, counted from when it started (so it carries across reconnects and servers). */
+  private scheduleWrapUp() {
+    if (this.wrapUpTimer) return;
+    const left = this.timing.maxCallMs - (Date.now() - this.startedAt);
     this.wrapUpTimer = setTimeout(() => {
       this.triggerNotes.push('[Note: This call has run for a long time. Wrap up politely in your next reply and offer a call back.]');
       this.schedule();
       this.wrapUpTimer = setTimeout(() => this.finish({ kind: 'hangup', reason: 'maximum call length' }), 60_000).unref();
-    }, this.timing.maxCallMs - 60_000).unref();
-    this.startSilenceTimer();
+    }, Math.max(0, left - 60_000)).unref();
   }
 
   /** What the model is told about the caller's access. Never the principal id, never the scopes' contents beyond names. */
