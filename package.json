@@ -1,0 +1,26 @@
+{
+  "name": "employly-voice",
+  "version": "0.1.0",
+  "description": "One phone call, a whole AI workforce: the Employly voice engine on Twilio Conversation Relay",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "openai": "^7.74.0",
+    "twilio": "^6.4.0",
+    "ws": "^8.23.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}
