@@ -85,6 +85,28 @@ describe('interruptions and turn-taking', () => {
     assert.equal(socket.spoken().includes('never gets said'), false);
   });
 
+  it('waits while the caller spells out an email, instead of answering half of it', async () => {
+    const { session, model, socket } = await call([reply('What email should I send it to?'), reply('Thanks, that’s john.smith@gmail.com.')], { timing: { patienceMs: 80 } });
+    say(session, 'Can you email me the quote?');
+    await settle(session);
+    say(session, 'yes it’s john dot');
+    await sleep(40);
+    say(session, 'smith at gmail dot com');
+    await settle(session);
+    assert.equal(model.requests.length, 2, 'answered once, with the whole email');
+    assert.match(userTexts(model.requests[1]!.input).at(-1)!, /john dot\nsmith at gmail dot com/);
+    assert.match(socket.spoken(), /john\.smith@gmail\.com/);
+  });
+
+  it('answers straight away when nothing is being spelled out', async () => {
+    const { session, model } = await call([reply('We open at nine.')], { timing: { patienceMs: 5_000 } });
+    const t = Date.now();
+    say(session, 'When do you open tomorrow?');
+    await settle(session);
+    assert.equal(model.requests.length, 1);
+    assert.ok(Date.now() - t < 1_000, 'no extra wait');
+  });
+
   it('says a short acknowledgement when the first words are slow', async () => {
     const { session, socket } = await call([reply('Right, here you go.', [], 80)], { timing: { fillerMs: 30 } });
     say(session, 'hello?');

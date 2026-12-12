@@ -13,6 +13,12 @@ export interface Timing {
   phraseFlushMs: number;
   /** Quiet for this long after we finish speaking: check the caller is still there. */
   silenceMs: number;
+  /**
+   * Extra wait before answering when the caller is probably mid-way through something they're spelling or reading out
+   * (we just asked for an email, number or spelling, or what they said so far ends unfinished). A pause while spelling
+   * "john... dot... smith" otherwise looks like the end of their turn, and we'd answer half an email and ask again.
+   */
+  patienceMs: number;
   /** How long a call waits for the owner before carrying on (the approval stays open). */
   approvalWaitMs: number;
   /** A slow action gets a holding line after this long, then every holdEveryMs. */
@@ -35,6 +41,7 @@ export const DEFAULT_TIMING: Timing = {
   fillerMs: 2_200,
   phraseFlushMs: 300,
   silenceMs: 7_000,
+  patienceMs: 1_800,
   approvalWaitMs: 20_000,
   firstHoldMs: 2_500,
   holdEveryMs: 8_000,
@@ -127,6 +134,7 @@ export class CallSession {
   private speakingUntil = 0;
   private lastCallerFinalAt = 0;
   private silenceTimer: NodeJS.Timeout | null = null;
+  private patienceTimer: NodeJS.Timeout | null = null;
   private silenceStrikes = 0;
   private wrapUpTimer: NodeJS.Timeout | null = null;
   private endPlan: EndPlan | null = null;
@@ -292,6 +300,8 @@ export class CallSession {
   private onPrompt(text: string, last: boolean) {
     this.clearSilenceTimer();
     this.silenceStrikes = 0;
+    // They're speaking again: whatever we were waiting for, they haven't finished.
+    this.clearPatience();
     if (!last) return; // partial: the caller is still talking
     const said = sanitiseCallerText(text);
     if (!said) return;
@@ -306,7 +316,33 @@ export class CallSession {
     this.callerQueue.push(said);
     // The caller added to what they said before we answered: drop the half-made answer and answer both together.
     if (this.turn?.phase === 'thinking') this.turn.ac.abort();
+    const wait = this.patienceFor(this.callerQueue.join(' '));
+    if (wait > 0 && !this.loop) {
+      this.patienceTimer = setTimeout(() => {
+        this.patienceTimer = null;
+        this.schedule();
+      }, wait);
+      this.patienceTimer.unref?.();
+      return;
+    }
     this.schedule();
+  }
+
+  /** How much longer to wait before answering what the caller has said so far (0: answer now). */
+  private patienceFor(said: string): number {
+    if (!this.timing.patienceMs) return 0;
+    const ours = [...this.transcript].reverse().find((t) => t.who !== 'Caller')?.text ?? '';
+    const askedToSpell = /\?/.test(ours) && /\b(e-?mail|spell|number|postcode|post code|address|reference|registration)\b/i.test(ours);
+    const t = said.trim().toLowerCase().replace(/[.,!?]+$/, '');
+    const unfinished = /\b(at|dot|underscore|dash|hyphen|and|the|my|is|it's|its|um|uh|er|erm|so|double|triple|plus|oh)$/.test(t);
+    const emailSoFar = /@|\bat\b/.test(t) && !/(\.|\bdot\s*)(com|co\.?\s*(dot\s*)?uk|org|net|io|ai|uk|me|info)\b/.test(t);
+    if (unfinished || (askedToSpell && emailSoFar)) return Math.round(this.timing.patienceMs * 1.4);
+    return askedToSpell ? this.timing.patienceMs : 0;
+  }
+
+  private clearPatience() {
+    if (this.patienceTimer) clearTimeout(this.patienceTimer);
+    this.patienceTimer = null;
   }
 
   private onInterrupt(heard: string) {
@@ -331,7 +367,8 @@ export class CallSession {
   // ---------------------------------------------------------------- the turn loop
 
   private hasWork() {
-    return !this.ended && !this.fallback && (this.callerQueue.length > 0 || this.triggerNotes.length > 0);
+    // While we're giving the caller time to finish, their words wait (a key press or note doesn't jump the queue either).
+    return !this.ended && !this.fallback && !this.patienceTimer && (this.callerQueue.length > 0 || this.triggerNotes.length > 0);
   }
 
   private schedule() {

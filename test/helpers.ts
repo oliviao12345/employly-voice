@@ -79,7 +79,7 @@ export class FakeSms implements SmsSender {
   }
 }
 
-export const FAST: Partial<Timing> = { fillerMs: 10_000, phraseFlushMs: 5, silenceMs: 60_000, approvalWaitMs: 200, firstHoldMs: 10_000, holdEveryMs: 10_000, wordsPerSecond: 1_000, connectLeadMs: 0, verifyWaitMs: 300, consultMs: 2_000 };
+export const FAST: Partial<Timing> = { fillerMs: 10_000, phraseFlushMs: 5, silenceMs: 60_000, patienceMs: 0, approvalWaitMs: 200, firstHoldMs: 10_000, holdEveryMs: 10_000, wordsPerSecond: 1_000, connectLeadMs: 0, verifyWaitMs: 300, consultMs: 2_000 };
 
 export function setupMessage(from = '+447700900999', extra: Partial<Setup> = {}): Setup {
   return { type: 'setup', sessionId: 'VX1', callSid: 'CA1', from, to: '+443330000000', customParameters: {}, ...extra } as Setup;
@@ -108,7 +108,8 @@ export async function settle(session: CallSession, ms = 2_000) {
   const start = Date.now();
   await sleep(5);
   while (Date.now() - start < ms) {
-    if (!(session as unknown as { loop: unknown }).loop) return;
+    const s = session as unknown as { loop: unknown; patienceTimer: unknown };
+    if (!s.loop && !s.patienceTimer) return;
     await sleep(5);
   }
   throw new Error('session did not settle');
