@@ -32,3 +32,13 @@ test('boundaries state the remit and where the rest goes', () => {
   assert.match(t, /my manager decides/);
   assert.equal(boundaries(defineEmployee(base, ['end_call'])), '');
 });
+
+test('phone callers are always asked for their name, and a known name is confirmed', () => {
+  assert.match(VOICE_RULES, /Always get the caller's name/);
+  assert.match(VOICE_RULES, /Can I confirm I'm speaking to/);
+  assert.match(VOICE_RULES, /May I ask who I'm speaking with today\?/);
+});
+
+test('the owner on an internal call is never asked who they are', () => {
+  assert.doesNotMatch(rulesFor('internal', 'Olivia'), /Always get the caller's name/);
+});
