@@ -80,7 +80,8 @@ export interface ToolContext {
   handoff(to: string, note: string): void;
   /** Silent consultation: ask a colleague a question; the current voice carries on with the answer. */
   consult(colleague: string, question: string): Promise<{ ok: boolean; answer?: string; error?: string }>;
-  endCall(reason: string): void;
+  /** False (nothing happens) until the caller has said goodbye: an employee never hangs up first. */
+  endCall(reason: string): boolean;
   transferToOwner(summary: string): { willTry: boolean; reason?: string };
   /** Step-up for a business caller: resolves once they approve in the app (or it's declined, or times out). */
   verifyBusinessCaller(): Promise<{ status: 'verified' | 'denied' | 'pending' | 'unavailable'; next?: string }>;

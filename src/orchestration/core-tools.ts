@@ -83,12 +83,12 @@ export function coreTools(colleagues: string[]): ToolDef<any>[] {
     }),
     tool({
       name: 'end_call',
-      description: 'Hang up, after you have said goodbye and the caller has nothing else.',
+      description: 'Hang up. Only after the caller has said bye or goodbye themselves: ask if there is anything else, say a warm goodbye, and wait for theirs. It does nothing before that.',
       schema: z.strictObject({ reason: z.string() }),
       permission: 'auto',
       describe: () => 'End the call',
       async run(a, ctx) {
-        ctx.endCall(a.reason);
+        if (!ctx.endCall(a.reason)) return { ok: false, next: 'Do not hang up yet. The caller has not said goodbye. Ask if there is anything else you can help with, say a warm goodbye, and wait for them to say bye. Call end_call only after that.' };
         return { ok: true };
       },
     }),

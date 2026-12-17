@@ -64,6 +64,9 @@ export interface SessionDeps {
   now?: () => Date;
 }
 
+/** The caller saying goodbye themselves: an employee never hangs up first. */
+const GOODBYE = /\b(bye|bye[- ]bye|goodbye|good bye|cheerio|take care|see you|speak soon|talk soon)\b/i;
+
 type EndPlan = { kind: 'hangup'; reason: string } | { kind: 'transfer'; summary: string };
 
 interface Turn {
@@ -133,6 +136,7 @@ export class CallSession {
   private loop: Promise<void> | null = null;
   private speakingUntil = 0;
   private lastCallerFinalAt = 0;
+  private callerSaidGoodbye = false;
   private silenceTimer: NodeJS.Timeout | null = null;
   private patienceTimer: NodeJS.Timeout | null = null;
   private silenceStrikes = 0;
@@ -306,6 +310,7 @@ export class CallSession {
     const said = sanitiseCallerText(text);
     if (!said) return;
     this.lastCallerFinalAt = Date.now();
+    this.callerSaidGoodbye = GOODBYE.test(said);
     this.policy.callerTurns++;
     this.transcript.push({ who: 'Caller', text: said });
     this.publish({ kind: 'caller.said', callSid: this.callSid, text: said });
@@ -577,7 +582,9 @@ export class CallSession {
       handoff: (to, note) => this.handoff(to, note),
       consult: (colleague, question) => this.consult(colleague, question),
       endCall: (reason) => {
+        if (!this.callerSaidGoodbye) return false;
         this.endPlan = { kind: 'hangup', reason };
+        return true;
       },
       transferToOwner: (summary) => {
         const r = this.workforce.transferCheck(this.now());
