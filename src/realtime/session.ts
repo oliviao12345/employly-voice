@@ -67,6 +67,9 @@ export interface SessionDeps {
 /** The caller saying goodbye themselves: an employee never hangs up first. */
 const GOODBYE = /\b(bye|bye[- ]bye|goodbye|good bye|cheerio|take care|see you|speak soon|talk soon)\b/i;
 
+/** Foul language aimed at the employee or the call. Plain word list, so it never depends on the model noticing. */
+const FOUL = /\b(fuck\w*|f+u+c+k+\w*|shit\w*|bullshit|cunt\w*|bastard\w*|bitch\w*|wank\w*|twat\w*|prick|dickhead|arsehole|asshole|piss\s?off|motherfucker\w*|slag|bollocks)\b/i;
+
 type EndPlan = { kind: 'hangup'; reason: string } | { kind: 'transfer'; summary: string };
 
 interface Turn {
@@ -137,6 +140,7 @@ export class CallSession {
   private speakingUntil = 0;
   private lastCallerFinalAt = 0;
   private callerSaidGoodbye = false;
+  private foulStrikes = 0;
   private silenceTimer: NodeJS.Timeout | null = null;
   private patienceTimer: NodeJS.Timeout | null = null;
   private silenceStrikes = 0;
@@ -311,6 +315,14 @@ export class CallSession {
     if (!said) return;
     this.lastCallerFinalAt = Date.now();
     this.callerSaidGoodbye = GOODBYE.test(said);
+    if (FOUL.test(said)) {
+      this.foulStrikes++;
+      this.triggerNotes.push(
+        this.foulStrikes === 1
+          ? '[Note: The caller used foul language. Do not repeat it or argue. Calmly and kindly warn them that you are happy to help but need the language to stay respectful, then carry on helping.]'
+          : '[Note: The caller used foul language again after a warning. Kindly say you are sorry but you will have to end the call now, wish them well, and call end_call.]',
+      );
+    }
     this.policy.callerTurns++;
     this.transcript.push({ who: 'Caller', text: said });
     this.publish({ kind: 'caller.said', callSid: this.callSid, text: said });
@@ -582,7 +594,7 @@ export class CallSession {
       handoff: (to, note) => this.handoff(to, note),
       consult: (colleague, question) => this.consult(colleague, question),
       endCall: (reason) => {
-        if (!this.callerSaidGoodbye) return false;
+        if (!this.callerSaidGoodbye && this.foulStrikes < 2) return false;
         this.endPlan = { kind: 'hangup', reason };
         return true;
       },
