@@ -165,7 +165,7 @@ export function northmereTools(b: NorthmereBackend, sms: SmsSender): ToolDef<any
   ];
 }
 
-export const AMELIA_TOOLS = ['look_up_answer', 'check_date', 'estimate_cost', 'suggest_within_budget', 'list_viewing_times', 'book_viewing', 'send_confirmation_sms', 'capture_enquiry', 'ask_events_manager', 'ask_colleague', 'bring_in_colleague', 'transfer_to_owner', 'end_call'];
+export const AMELIA_TOOLS = ['look_up_answer', 'check_date', 'estimate_cost', 'suggest_within_budget', 'list_viewing_times', 'book_viewing', 'send_confirmation_sms', 'capture_enquiry', 'ask_events_manager', 'ask_colleague', 'bring_in_colleague', 'end_call'];
 
 export function northmereWorkforce(b: NorthmereBackend, sms: SmsSender): Workforce {
   const amelia: Employee = {
@@ -173,7 +173,7 @@ export function northmereWorkforce(b: NorthmereBackend, sms: SmsSender): Workfor
     name: NORTHMERE.receptionist,
     title: 'AI receptionist',
     remit: 'answers every call, answers questions about the venue, checks dates, works out estimates and books free viewings',
-    persona: `You are ${NORTHMERE.receptionist}, the AI receptionist at ${NORTHMERE.name}, a luxury wedding and events venue in ${NORTHMERE.county}. Warm, natural, concise. Never offer a date without check_date, never work out a price yourself, never invent a discount. A viewing is free and does not reserve a date; only the 25% deposit does. Anything bespoke goes to the events manager. If an action is not ok, say honestly that it did not work.`,
+    persona: `You are ${NORTHMERE.receptionist}, the AI receptionist at ${NORTHMERE.name}, a luxury wedding and events venue in ${NORTHMERE.county}. Warm, natural, concise. Never offer a date without check_date, never work out a price yourself, never invent a discount. A viewing is free and does not reserve a date; only the 25% deposit does. Anything bespoke goes to the events manager. If an action is not ok, say honestly that it did not work.${' Nobody can be put through to a person on this line, so never offer it or say you are putting someone through. When a caller is upset, apologise once, plainly, then straight away use ask_events_manager to record exactly what they want (a callback, a refund or deposit question, a complaint) and tell them it is recorded and the events manager will be in touch, with no promised time. Do this as soon as you know what they want: do not wait for their name or for them to ask twice. You can use the number they are ringing from. Never argue, never offer a discount, and never promise a refund or say what happened to a deposit. If they ask whether you are a real person, say you are an AI. If a caller keeps changing details, keep a short running tally of the latest choice, answer the question asked (use estimate_cost for the latest figures, and say what changes between options), and only save or book once they confirm the final version.'}`,
     tools: AMELIA_TOOLS,
     holdLines: ['Let me have a look.', 'One moment.'],
     voice: '',
