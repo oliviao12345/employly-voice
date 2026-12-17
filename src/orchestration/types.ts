@@ -65,6 +65,11 @@ export interface Employee {
    * an Accounts Assistant who doesn't talk on the phone but can tell the receptionist whether invoices can be paid by card.
    */
   consultable?: boolean;
+  /** What they may do and may not, in plain words. Spoken rules: they stay inside this and pass the rest to a colleague. */
+  can?: string[];
+  cannot?: string[];
+  /** Who takes over what they cannot do. */
+  passesTo?: string;
 }
 
 /** What an action can see and do. Built fresh by the session for every action, so permissions are always current. */

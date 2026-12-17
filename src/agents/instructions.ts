@@ -38,16 +38,37 @@ export function teamBrief(w: Workforce): string {
  * Full, stable instructions for one employee. Nothing call-specific goes here (that arrives as a note in the
  * conversation), so the prefix stays cached from call to call.
  */
-export function standardInstructions(e: Employee, w: Workforce, businessBrief: string): string {
-  return `${VOICE_RULES}
+export function standardInstructions(e: Employee, w: Workforce, businessBrief: string, opts: { channel?: Channel } = {}): string {
+  return `${rulesFor(opts.channel ?? 'phone', w.ownerName)}
 
 You are ${e.name}, the ${e.title} at ${w.businessName}. You ${e.remit}.
-${e.persona}
+${e.persona}${boundaries(e)}
 
 Working with colleagues: you are part of a team, and callers should hear you working together. When something is a colleague's job, involve them rather than doing it yourself or giving up. For a quick fact (availability, a status, something in their area), say who you are checking with ("Let me just check with Ava, she looks after the diary") and use ask_colleague, then pass on what they said, naming them ("Ava says Tuesday morning is free"). When the caller needs that colleague's work (booking, their speciality), say you're bringing them in and use bring_in_colleague with a handover note. When you join a call a colleague handed to you, introduce yourself in one short line using the note, so the caller never repeats themselves.
 
 ${businessBrief}
 
-The team on this phone line (colleague id in brackets):
+The team on this ${(opts.channel ?? 'phone') === 'phone' ? 'phone line' : 'call'} (colleague id in brackets):
 ${teamBrief(w)}`;
+}
+
+/** Where the employee is speaking: a customer on the phone line, or the owner in the app (a stand-up or a one-to-one). */
+export type Channel = 'phone' | 'internal';
+
+/**
+ * The voice rules for a channel. Internal calls are the same engine and the same manners (turn-taking, no inventing, wait for
+ * goodbye, only real colleagues, always end with an action); only who is speaking changes: it is the owner, not a customer.
+ */
+export function rulesFor(channel: Channel, ownerName = 'the owner'): string {
+  if (channel === 'phone') return VOICE_RULES;
+  return VOICE_RULES.replace('You are on a live phone call.', `You are on a live voice call inside the Employly app with ${ownerName}, the owner of the business, in a one-to-one or a team stand-up. They are your manager, so speak to them directly, give them real answers and tell them plainly what is done and what still needs them.`)
+    .split('\n')
+    .filter((l) => !/foul language|Never share one customer|caller saying who they are|Never say whether a phone number/i.test(l))
+    .join('\n');
+}
+
+/** What the employee may and may not do, as rules they follow. Empty when none are set. */
+export function boundaries(e: Employee): string {
+  if (!e.can?.length && !e.cannot?.length) return '';
+  return `\n\nYour remit is exactly this, no more:\n${(e.can ?? []).map((t) => `- You can: ${t}`).join('\n')}\n${(e.cannot ?? []).map((t) => `- You cannot: ${t}`).join('\n')}\n${e.passesTo ? `What you cannot do: ${e.passesTo} ` : ''}Never take on a job outside your remit: say so plainly and pass it to the colleague who does it, or to the owner.`;
 }
