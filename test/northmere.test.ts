@@ -17,9 +17,17 @@ describe('Northmere House actions', () => {
     assert.equal((await run(b, 'check_date', { date: '2027-07-03' })).status, 'not_in_the_diary');
   });
   it('works prices out from the stored rates', async () => {
-    const r = await run(new NorthmereBackend(), 'estimate_cost', { date: '2027-06-19', guests: 100, catering: 'premium', drinks_reception: true });
+    const r = await run(new NorthmereBackend(), 'estimate_cost', { date: '2027-06-19', guests: 100, catering: 'premium', drinks_reception: true, evening_guests: 0 });
     assert.equal(r.total, '£18,800');
     assert.equal(r.deposit_to_secure, '£4,700');
+  });
+  it('warns when an estimate is for a booked date, and quotes the evening capacity', async () => {
+    const b = new NorthmereBackend();
+    const booked = await run(b, 'estimate_cost', { date: '2027-06-12', guests: 50, catering: 'classic', drinks_reception: false, evening_guests: 0 });
+    assert.equal(booked.date_status, 'booked');
+    assert.ok(booked.warning);
+    assert.equal((await run(b, 'estimate_cost', { date: '2027-06-19', guests: 120, catering: 'classic', drinks_reception: false, evening_guests: 200 })).ok, true);
+    assert.equal((await run(b, 'estimate_cost', { date: '2027-06-19', guests: 120, catering: 'classic', drinks_reception: false, evening_guests: 201 })).ok, false);
   });
   it('books a viewing once and refuses a second for the same caller', async () => {
     const b = new NorthmereBackend();

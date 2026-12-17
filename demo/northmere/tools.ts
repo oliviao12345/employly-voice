@@ -62,14 +62,15 @@ export function northmereTools(b: NorthmereBackend, sms: SmsSender): ToolDef<any
     tool({
       name: 'estimate_cost',
       description: 'Work out an estimate from the stored prices. Always use this for any figure.',
-      schema: z.strictObject({ date: z.string(), guests: z.number().int(), catering: CATERING, drinks_reception: z.boolean() }),
+      schema: z.strictObject({ date: z.string(), guests: z.number().int().describe('Guests for the day (150 at most)'), catering: CATERING, drinks_reception: z.boolean(), evening_guests: z.number().int().describe('Total guests for the evening reception, up to 200, including the day guests; 0 if no evening party') }),
       permission: 'auto',
       readOnly: true,
       describe: (a) => `Estimate for ${a.guests} guests on ${a.date}`,
       async run(a) {
-        const e = estimateEvent({ date: a.date, guests: a.guests, catering: a.catering, drinksReception: a.drinks_reception });
+        const e = estimateEvent({ date: a.date, guests: a.guests, catering: a.catering, drinksReception: a.drinks_reception, eveningGuests: a.evening_guests || undefined });
         if (!e.ok) return { ok: false, error: e.error };
-        return { ok: true, breakdown: e.lines.map((l) => `${l.label}: ${pounds(l.amount)}`), total: pounds(e.total), deposit_to_secure: pounds(e.deposit), notes: e.notes, ...(e.review.length ? { needs_events_manager: e.review } : {}) };
+        const status = b.venue[a.date] ?? 'not_in_the_diary';
+        return { ok: true, date_status: status, ...(status !== 'available' ? { warning: status === 'booked' ? 'This date is already booked: say so, and offer free dates.' : 'This date is not in the diary: do not say it is free.' } : {}), breakdown: e.lines.map((l) => `${l.label}: ${pounds(l.amount)}`), total: pounds(e.total), deposit_to_secure: pounds(e.deposit), notes: e.notes, ...(e.review.length ? { needs_events_manager: e.review } : {}) };
       },
     }),
     tool({
