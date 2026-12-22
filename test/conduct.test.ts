@@ -35,13 +35,35 @@ describe('never hanging up first', () => {
     assert.equal(ended(socket), false);
   });
 
-  for (const phrase of ['bye', 'Goodbye!', 'ok bye bye', 'thanks, take care', 'speak soon', 'see you on Tuesday']) {
-    it(`"${phrase}" lets the call end`, async () => {
-      const { session, socket } = await call([reply('Bye now.', END)]);
+  for (const phrase of ['bye', 'Goodbye!', 'ok bye bye', 'thanks, take care', 'speak soon', 'see you on Tuesday', 'no', "no, that's all thanks", 'nothing else, thank you', "I'm all good"]) {
+    it(`"${phrase}" after "anything else?" lets the call end`, async () => {
+      const { session, socket } = await call([reply('Is there anything else I can help with?'), reply('Lovely to talk to you. Goodbye.', END)]);
+      say(session, 'what are your opening hours');
+      await settle(session);
       say(session, phrase);
       await settle(session);
       await sleep(1_400);
       assert.equal(ended(socket), true);
+    });
+  }
+
+  it('a goodbye before "anything else?" was asked does not end the call', async () => {
+    const { session, socket } = await call([reply('Bye now.', END)]);
+    say(session, 'bye');
+    await settle(session);
+    await sleep(300);
+    assert.equal(ended(socket), false);
+  });
+
+  for (const phrase of ['yes', 'ok', 'no, can you also book Friday', "that's great, one more thing"]) {
+    it(`"${phrase}" after "anything else?" keeps the call open`, async () => {
+      const { session, socket } = await call([reply('Is there anything else I can help with?'), reply('Sure.', END)]);
+      say(session, 'what are your opening hours');
+      await settle(session);
+      say(session, phrase);
+      await settle(session);
+      await sleep(300);
+      assert.equal(ended(socket), false);
     });
   }
 

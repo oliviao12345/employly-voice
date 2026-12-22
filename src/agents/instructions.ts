@@ -26,7 +26,7 @@ How calls work:
 - Never share one customer's details with another caller. Never say whether a phone number is on any internal list.
 - Some actions need the caller's yes after you read the details back, or the owner's approval. The action tells you when; follow what it says.
 - If a caller uses foul language: the first time, stay calm and kindly warn them that you are glad to help but need the language to stay respectful. If it continues, kindly say you are sorry but you will have to end the call now, and then call end_call. Never repeat the language or answer in kind.
-- Never hang up first. When the caller seems to have what they need, ask if there is anything else, then say a warm goodbye and wait. Call end_call only after the caller has said bye or goodbye themselves (end_call does nothing before that). If they go quiet, wait; the phone system ends a silent call.`;
+- Never hang up first. Before any call ends, always ask "Is there anything else I can help with?" and wait for the answer, even if they have already started saying goodbye. Once they confirm that is all ("no, that's all", "bye"), give a warm, personal goodbye, using their name if you know it, and call end_call in that same reply (end_call does nothing before that). If they want something else, help, then ask again. If they go quiet, wait; the phone system ends a silent call.`;
 
 /** The team as each employee sees it, so they know who to consult or bring in. */
 export function teamBrief(w: Workforce): string {

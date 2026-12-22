@@ -67,6 +67,13 @@ export interface SessionDeps {
 /** The caller saying goodbye themselves: an employee never hangs up first. */
 const GOODBYE = /\b(bye|bye[- ]bye|goodbye|good bye|cheerio|take care|see you|speak soon|talk soon)\b/i;
 
+/** The question every call ends on. */
+const ASKED_ANYTHING_ELSE = /\banything else\b/i;
+/** “No, that’s all, thanks” and the like: the whole reply is a way of saying they’re finished. */
+const NO_MORE_MARK = /\b(no|nope|nah|nothing|that(['’]s| is) (all|it|everything)|i(['’]m| am) (good|fine|done|all set|all good)|all good|all sorted)\b/i;
+const NO_MORE = /^(?:(?:no|nope|nah|nothing(?: else)?|that(?:['’]s| is) (?:all|it|everything|fine|great)|i(?:['’]m| am) (?:good|fine|done|all set|all good)|all good|all sorted|thanks|thank you|cheers|ok|okay|great|lovely|perfect|brilliant|then|so much|very much|for (?:now|today)|i think)(?![\w'’])[\s,.!-]*)+$/i;
+export const confirmsNoMore = (said: string) => NO_MORE_MARK.test(said) && NO_MORE.test(said.trim());
+
 /** Foul language aimed at the employee or the call. Plain word list, so it never depends on the model noticing. */
 const FOUL = /\b(fuck\w*|f+u+c+k+\w*|shit\w*|bullshit|cunt\w*|bastard\w*|bitch\w*|wank\w*|twat\w*|prick|dickhead|arsehole|asshole|piss\s?off|motherfucker\w*|slag|bollocks)\b/i;
 
@@ -314,7 +321,8 @@ export class CallSession {
     const said = sanitiseCallerText(text);
     if (!said) return;
     this.lastCallerFinalAt = Date.now();
-    this.callerSaidGoodbye = GOODBYE.test(said);
+    // Finished: they said goodbye, or answered “anything else?” with a no.
+    this.callerSaidGoodbye = GOODBYE.test(said) || (ASKED_ANYTHING_ELSE.test(this.lastEmployeeLine()) && confirmsNoMore(said));
     if (FOUL.test(said)) {
       this.foulStrikes++;
       this.triggerNotes.push(
@@ -530,6 +538,10 @@ export class CallSession {
     this.publish({ kind: 'turn.metrics', callSid: this.callSid, firstWordMs: firstWordAt - startedAt, totalMs: Date.now() - startedAt, interrupted });
   }
 
+  private lastEmployeeLine(): string {
+    return [...this.transcript].reverse().find((t) => t.who !== 'Caller')?.text ?? '';
+  }
+
   /** Say something outside the model (filler, holding line, fallback). */
   private say(text: string) {
     if (!this.socket || this.ended) return;
@@ -594,7 +606,8 @@ export class CallSession {
       handoff: (to, note) => this.handoff(to, note),
       consult: (colleague, question) => this.consult(colleague, question),
       endCall: (reason) => {
-        if (!this.callerSaidGoodbye && this.foulStrikes < 2) return false;
+        const asked = this.transcript.some((t) => t.who !== 'Caller' && ASKED_ANYTHING_ELSE.test(t.text));
+        if (this.foulStrikes < 2 && !(asked && this.callerSaidGoodbye)) return false;
         this.endPlan = { kind: 'hangup', reason };
         return true;
       },

@@ -258,7 +258,9 @@ describe('when things go wrong', () => {
   });
 
   it('ends the call after the goodbye has been spoken', async () => {
-    const { session, socket } = await call([reply('Thanks for calling, bye!', [{ name: 'end_call', args: { reason: 'done' } }])]);
+    const { session, socket } = await call([reply('Is there anything else I can help with?'), reply('Thanks for calling, bye!', [{ name: 'end_call', args: { reason: 'done' } }])]);
+    say(session, 'thanks for that');
+    await settle(session);
     say(session, 'that is all, bye');
     await settle(session);
     await sleep(1_400);
