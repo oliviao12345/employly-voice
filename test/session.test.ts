@@ -313,6 +313,34 @@ describe('when things go wrong', () => {
     assert.equal(socket.sent.at(-1)!.type, 'end');
   });
 
+  it('never says goodbye and leaves the line open', async () => {
+    const { session, socket } = await call([reply('Okay, thanks for calling and have a wonderful day. Goodbye.')]);
+    say(session, 'I reckon we are done here');
+    await settle(session);
+    await sleep(1_400);
+    assert.equal(socket.sent.at(-1)!.type, 'end');
+  });
+
+  it('stays on the line when a goodbye is only part of what it reads out', async () => {
+    const { session, socket } = await call([reply('The caption says: take care of your skin this winter. Shall I change it?')]);
+    say(session, 'no, read me the caption');
+    await settle(session);
+    await sleep(200);
+    assert.equal(socket.sent.some((m) => m.type === 'end'), false);
+  });
+
+  for (const offer of ['What would you like me to help with?', 'What would you like me to do next?', 'What would you like me to sort out for you?', 'How can I help?']) {
+    it(`takes “no” after “${offer}” as finished`, async () => {
+      const { session, socket } = await call([reply(offer)]);
+      say(session, 'great, thanks');
+      await settle(session);
+      say(session, 'No thank you.');
+      await sleep(1_400);
+      assert.match(socket.spoken(), /thanks for calling/);
+      assert.equal(socket.sent.at(-1)!.type, 'end');
+    });
+  }
+
   it('keeps the call going on a yes, even if the model tries to end it', async () => {
     const { session, socket } = await call([reply('Is there anything else I can help with?'), reply('', [{ name: 'end_call', args: { reason: 'done' } }]), reply('What would you like?')]);
     say(session, 'thanks');

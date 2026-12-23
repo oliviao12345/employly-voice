@@ -72,8 +72,10 @@ export interface SessionDeps {
 /** The caller saying goodbye themselves: an employee never hangs up first. */
 const GOODBYE = /\b(bye|bye[- ]bye|goodbye|good bye|cheerio|take care|see you|speak soon|talk soon)\b/i;
 
-/** The question every call ends on. */
-const ASKED_ANYTHING_ELSE = /\banything else\b/i;
+/** The open offer a call ends on. The model words it many ways: “anything else?”, “what would you like me to help with?” */
+const OFFERED = /\banything else\b|\bwhat(?: else)? (?:would you like|can|shall|should) (?:me to |i )?(?:help|assist|do|look at|sort|take care of)\b|\bhow (?:can|may) i (?:help|assist)\b|\b(?:can|may) i help\b|\bis that (?:all|everything)\b/i;
+/** A goodbye that ends what the employee said, rather than one quoted inside a caption they are reading out. */
+const SIGNS_OFF = /(\b(goodbye|bye(?: for now)?|cheerio|take care|speak soon)|\bhave a (?:good|lovely|nice|great|wonderful|brilliant) (?:one|day|evening|afternoon|morning|weekend|week|night))[\s.!]*$/i;
 /** “No, that’s all, thanks” and the like: the whole reply is a way of saying they’re finished. */
 const DONE = String.raw`(?:that(?:'s| is| will be|'ll be) (?:all|it|everything|me|me done|the lot)|that(?:'s| is|'ll| will) do(?: it)?|nothing(?: else| more)?|no more|not (?:today|right now|at the moment|for now|just now)|there (?:isn't|is not)|(?:i(?:'m| am)|we(?:'re| are)) (?:all )?(?:good|fine|done|set|sorted|ok|okay|alright|finished|happy)|all (?:good|sorted|set|done))`;
 /** Courtesies that can sit around either a yes or a no. */
@@ -353,12 +355,12 @@ export class CallSession {
     if (!said) return;
     this.lastCallerFinalAt = Date.now();
     // Finished: they said goodbye, or answered “anything else?” with a no.
-    this.callerSaidGoodbye = GOODBYE.test(said) || (ASKED_ANYTHING_ELSE.test(this.lastEmployeeLine()) && confirmsNoMore(said));
+    this.callerSaidGoodbye = GOODBYE.test(said) || (OFFERED.test(this.lastEmployeeLine()) && confirmsNoMore(said));
     // Nothing else is waiting for an answer and they've said they're finished: say goodbye and hang up, without asking the model.
     const answering = this.callerQueue.length > 0 || this.triggerNotes.length > 0 || this.turn?.phase === 'acting' || (!!this.loop && !this.turn?.spoken);
-    const done = !this.fallback && !answering && (saysFinished(said) || (ASKED_ANYTHING_ELSE.test(this.lastEmployeeLine()) && (confirmsNoMore(said) || (GOODBYE.test(said) && CLOSING_WORDS.test(plain(said))))));
+    const done = !this.fallback && !answering && (saysFinished(said) || (OFFERED.test(this.lastEmployeeLine()) && (confirmsNoMore(said) || (GOODBYE.test(said) && CLOSING_WORDS.test(plain(said))))));
     const words = plain(said);
-    this.mayBeFinished = ASKED_ANYTHING_ELSE.test(this.lastEmployeeLine()) && (DECLINES.test(words) || !WANTS_MORE.test(words));
+    this.mayBeFinished = words.split(' ').length <= 14 && (DECLINES.test(words) || GOODBYE.test(said) || (OFFERED.test(this.lastEmployeeLine()) && !WANTS_MORE.test(words)));
     if (FOUL.test(said)) {
       this.foulStrikes++;
       this.triggerNotes.push(
@@ -535,6 +537,8 @@ export class CallSession {
         this.closeReply();
         this.turn = null;
         this.publishMetrics(turnStarted, firstWordAt, turn.heard !== undefined);
+        // A goodbye is never said on a line left open: if the caller had nothing more and the employee signed off, hang up.
+        if (this.mayBeFinished && turn.heard === undefined && !this.callerQueue.length && !this.triggerNotes.length && SIGNS_OFF.test(said)) await this.finish({ kind: 'hangup', reason: 'goodbyes said' });
         return;
       }
 
@@ -665,7 +669,7 @@ export class CallSession {
       handoff: (to, note) => this.handoff(to, note),
       consult: (colleague, question) => this.consult(colleague, question),
       endCall: (reason) => {
-        const asked = this.transcript.some((t) => t.who !== 'Caller' && ASKED_ANYTHING_ELSE.test(t.text));
+        const asked = this.transcript.some((t) => t.who !== 'Caller' && OFFERED.test(t.text));
         if (this.foulStrikes < 2 && !(asked && (this.callerSaidGoodbye || this.mayBeFinished))) return false;
         this.endPlan = { kind: 'hangup', reason };
         return true;
