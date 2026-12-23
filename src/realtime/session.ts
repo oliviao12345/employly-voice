@@ -756,7 +756,7 @@ export class CallSession {
         this.say('Are you still there?');
         this.startSilenceTimer();
       } else {
-        this.say(`I'll let you go. Call back any time. Goodbye.`);
+        this.say('I will be terminating the call now, please do call back if you need help with anything else, have a wonderful day. Goodbye.');
         void this.finish({ kind: 'hangup', reason: 'caller went quiet' });
       }
     }, wait).unref();
