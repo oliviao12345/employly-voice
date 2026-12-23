@@ -269,6 +269,17 @@ describe('when things go wrong', () => {
     assert.ok(end.type === 'end' && JSON.parse(end.handoffData!).action === 'hangup');
   });
 
+  it('never hangs up without a goodbye, even when the reply that ends the call has no words', async () => {
+    const { session, socket } = await call([reply('Is there anything else I can help with?'), reply('', [{ name: 'end_call', args: { reason: 'done' } }])]);
+    say(session, 'thanks for that');
+    await settle(session);
+    say(session, 'no that is everything, bye');
+    await settle(session);
+    await sleep(2_500);
+    assert.match(socket.spoken(), /Goodbye\./);
+    assert.equal(socket.sent.at(-1)!.type, 'end');
+  });
+
   it('a transfer hands Twilio the summary for the owner', async () => {
     const { session, socket, sms } = await call([reply('Putting you through to Chris now.', [{ name: 'transfer_to_owner', args: { reason: 'asked for a person', summary_for_owner: 'Alex has a leak and wants to talk to Chris.' } }])], {});
     session.handle({ type: 'dtmf', digit: '0' } as never);

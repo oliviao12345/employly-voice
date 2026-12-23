@@ -77,6 +77,8 @@ export const confirmsNoMore = (said: string) => NO_MORE_MARK.test(said) && NO_MO
 /** Foul language aimed at the employee or the call. Plain word list, so it never depends on the model noticing. */
 const FOUL = /\b(fuck\w*|f+u+c+k+\w*|shit\w*|bullshit|cunt\w*|bastard\w*|bitch\w*|wank\w*|twat\w*|prick|dickhead|arsehole|asshole|piss\s?off|motherfucker\w*|slag|bollocks)\b/i;
 
+/** Words that count as the employee having said goodbye. */
+const FAREWELL = /\b(bye|goodbye|good bye|cheerio|take care|see you|speak soon|have a (good|lovely|nice|great|wonderful|brilliant) \w+)\b/i;
 type EndPlan = { kind: 'hangup'; reason: string } | { kind: 'transfer'; summary: string };
 
 interface Turn {
@@ -504,6 +506,9 @@ export class CallSession {
       }
       this.turn = null;
       if (this.endPlan) {
+        // Never hang up without a goodbye: some replies end the call with no words at all.
+        const since = this.transcript.slice(this.transcript.map((t) => t.who).lastIndexOf('Caller') + 1);
+        if (this.endPlan.kind === 'hangup' && !since.some((t) => FAREWELL.test(t.text))) this.say('Thank you, have a wonderful day. Goodbye.');
         await this.finish(this.endPlan);
         return;
       }
