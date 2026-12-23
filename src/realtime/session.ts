@@ -75,8 +75,13 @@ const GOODBYE = /\b(bye|bye[- ]bye|goodbye|good bye|cheerio|take care|see you|sp
 /** The question every call ends on. */
 const ASKED_ANYTHING_ELSE = /\banything else\b/i;
 /** “No, that’s all, thanks” and the like: the whole reply is a way of saying they’re finished. */
-const CLOSING_WORDS = /^(?:(?:no|nope|nah|yeah|nothing(?: else)?|that(?:'s| is| will be|'ll be) (?:all|it|everything)|that(?:'s| is) (?:fine|great|me done)|i(?:'m| am) (?:all )?(?:good|fine|done|set|sorted)|all (?:good|sorted|set|done)|thanks|thank you|cheers|ok|okay|alright|all right|great|lovely|perfect|brilliant|wonderful|then|so much|very much|for (?:now|today|your help|that)|i think|bye(?: bye)?|goodbye)(?: |$))+$/;
-const DECLINES = /\b(no|nope|nah|nothing|that(?:'s| is| will be|'ll be) (?:all|it|everything)|i(?:'m| am) (?:all )?(?:good|fine|done|set|sorted)|all (?:good|sorted|set|done))\b/;
+const DONE = String.raw`(?:that(?:'s| is| will be|'ll be) (?:all|it|everything|me|me done|the lot)|that(?:'s| is|'ll| will) do(?: it)?|nothing(?: else| more)?|no more|not (?:today|right now|at the moment|for now|just now)|there (?:isn't|is not)|(?:i(?:'m| am)|we(?:'re| are)) (?:all )?(?:good|fine|done|set|sorted|ok|okay|alright|finished|happy)|all (?:good|sorted|set|done))`;
+/** Courtesies that can sit around either a yes or a no. */
+const FILLER = String.raw`(?:thanks(?: a lot| so much)?|thank you|cheers|ok|okay|alright|all right|great|lovely|perfect|brilliant|wonderful|amazing|cool|then|so much|very much|for (?:now|today|your help|the help|that)|i think|i believe|honestly|no worries|you(?:'ve| have) been (?:very |really |so )?(?:helpful|great)|that(?:'s| is) (?:great|fine|perfect|lovely|brilliant)|bye(?: bye)?|goodbye|have a (?:good|nice|lovely|great|wonderful) (?:one|day|evening|weekend))`;
+const CLOSING_WORDS = new RegExp(`^(?:(?:no|nope|nah|yeah|yes|${DONE}|${FILLER})(?: |$))+$`);
+const DECLINES = new RegExp(String.raw`\b(?:no|nope|nah|${DONE})\b`);
+/** They want something more: a yes, or a question. */
+const WANTS_MORE = /^(yes|yeah|yep|actually|one more|also|and|can|could|would|will|what|when|how|where|why|who|is|are|do|did|have)\b/;
 /** Speech-to-text writes these in several ways. */
 const plain = (said: string) =>
   said.toLowerCase().replace(/’/g, "'").replace(/\bthats\b/g, "that's").replace(/\bthankyou\b/g, 'thank you').replace(/\bim\b/g, "i'm").replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -169,6 +174,8 @@ export class CallSession {
   private speakingUntil = 0;
   private lastCallerFinalAt = 0;
   private callerSaidGoodbye = false;
+  /** Their last words answered “anything else?” and could mean they're finished: the employee judges which. */
+  private mayBeFinished = false;
   private foulStrikes = 0;
   private silenceTimer: NodeJS.Timeout | null = null;
   private patienceTimer: NodeJS.Timeout | null = null;
@@ -350,6 +357,8 @@ export class CallSession {
     // Nothing else is waiting for an answer and they've said they're finished: say goodbye and hang up, without asking the model.
     const answering = this.callerQueue.length > 0 || this.triggerNotes.length > 0 || this.turn?.phase === 'acting' || (!!this.loop && !this.turn?.spoken);
     const done = !this.fallback && !answering && (saysFinished(said) || (ASKED_ANYTHING_ELSE.test(this.lastEmployeeLine()) && (confirmsNoMore(said) || (GOODBYE.test(said) && CLOSING_WORDS.test(plain(said))))));
+    const words = plain(said);
+    this.mayBeFinished = ASKED_ANYTHING_ELSE.test(this.lastEmployeeLine()) && (DECLINES.test(words) || !WANTS_MORE.test(words));
     if (FOUL.test(said)) {
       this.foulStrikes++;
       this.triggerNotes.push(
@@ -657,7 +666,7 @@ export class CallSession {
       consult: (colleague, question) => this.consult(colleague, question),
       endCall: (reason) => {
         const asked = this.transcript.some((t) => t.who !== 'Caller' && ASKED_ANYTHING_ELSE.test(t.text));
-        if (this.foulStrikes < 2 && !(asked && this.callerSaidGoodbye)) return false;
+        if (this.foulStrikes < 2 && !(asked && (this.callerSaidGoodbye || this.mayBeFinished))) return false;
         this.endPlan = { kind: 'hangup', reason };
         return true;
       },

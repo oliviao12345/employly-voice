@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import type { CallSession } from '../src/realtime/session.js';
 import { z } from 'zod';
-import { CallSession as Session } from '../src/realtime/session.js';
+import { CallSession as Session, confirmsNoMore } from '../src/realtime/session.js';
 import { FakeSocket, FAST, ScriptedModel, setupMessage, fail, reply, say, settle, sleep, startCall, toolOutputs } from './helpers.js';
 
 const open: CallSession[] = [];
@@ -294,6 +294,35 @@ describe('when things go wrong', () => {
       assert.equal(model.requests.length, 1, 'no second answer is asked for');
     });
   }
+
+  it('recognises many ways of saying no', () => {
+    for (const said of ['No thank you', 'no thankyou', 'Not today, thanks', 'No, not at the moment.', 'That’ll do, thank you', 'Nope, I think we’re done', 'That’s me, cheers', 'No, you’ve been really helpful', 'No, that’s perfect, thank you.', 'I’m alright thanks', 'Nothing more for now', 'Yeah, that’s everything', 'Yeah no, all good', 'No, have a lovely day'])
+      assert.equal(confirmsNoMore(said), true, said);
+    for (const said of ['Yes', 'Yes please', 'Yeah, one more thing', 'Thank you', 'Okay', 'No, move it to ten', 'Actually, what’s on Friday?', 'That’s great'])
+      assert.equal(confirmsNoMore(said), false, said);
+  });
+
+  it('lets the employee end the call when the caller declines in their own words', async () => {
+    const { session, socket, model } = await call([reply('Is there anything else I can help with?'), reply('Okay, thanks for calling and have a wonderful day. Goodbye.', [{ name: 'end_call', args: { reason: 'done' } }])]);
+    say(session, 'thanks');
+    await settle(session);
+    say(session, 'I reckon you have covered the lot');
+    await settle(session);
+    await sleep(1_400);
+    assert.equal(model.requests.length, 2);
+    assert.equal(socket.sent.at(-1)!.type, 'end');
+  });
+
+  it('keeps the call going on a yes, even if the model tries to end it', async () => {
+    const { session, socket } = await call([reply('Is there anything else I can help with?'), reply('', [{ name: 'end_call', args: { reason: 'done' } }]), reply('What would you like?')]);
+    say(session, 'thanks');
+    await settle(session);
+    say(session, 'Yes please');
+    await settle(session);
+    await sleep(200);
+    assert.equal(socket.sent.some((m) => m.type === 'end'), false);
+    assert.match(socket.spoken(), /What would you like\?/);
+  });
 
   it('hangs up on “that’s all, thank you” even when the employee didn’t ask', async () => {
     const { session, socket } = await call([reply('I’ve moved it to nine.')]);
