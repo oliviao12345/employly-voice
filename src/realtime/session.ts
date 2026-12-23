@@ -62,6 +62,11 @@ export interface SessionDeps {
   summarise?: (transcript: string) => Promise<string>;
   timing?: Partial<Timing>;
   now?: () => Date;
+  /**
+   * For clients that take `last` as “the answer is complete” (a call inside an app): holding lines and lines said before an
+   * action don't close the reply, so the answer that follows isn't thrown away. The phone line doesn't need it.
+   */
+  holdOpen?: boolean;
 }
 
 /** The caller saying goodbye themselves: an employee never hangs up first. */
@@ -158,6 +163,8 @@ export class CallSession {
   private fallback: { step: 'name' | 'number' | 'message'; name?: string; number?: string } | null = null;
   private pendingVoiceSwitch = false;
   private holdIndex = 0;
+  /** A reply the client is still waiting to have closed (holdOpen). */
+  private unclosed = false;
   /** Holding lines that fit what we're waiting for (e.g. the owner), instead of the employee's usual ones. */
   private holdLinesOverride: string[] | null = null;
   ended = false;
@@ -438,13 +445,14 @@ export class CallSession {
         if (token && !firstWordAt) firstWordAt = Date.now();
         turn.spoken += token;
         open = !last;
+        this.unclosed = !last;
         this.socket?.send({ type: 'text', token, last });
       };
       const filler =
         step === 0 && triggeredByCaller
           ? setTimeout(() => {
               if (turn.spoken || turn.ac.signal.aborted) return;
-              send(FILLERS[Math.floor(Math.random() * FILLERS.length)]!, true);
+              send(FILLERS[Math.floor(Math.random() * FILLERS.length)]!, !this.deps.holdOpen);
               turn.spoken += ' ';
             }, this.timing.fillerMs)
           : null;
@@ -479,7 +487,8 @@ export class CallSession {
       if (filler) clearTimeout(filler);
       if (flushTimer) clearTimeout(flushTimer);
       const rest = phrases.flush(true);
-      if (open || rest.trim()) send(rest, true);
+      // With an action still to run, the answer isn't over yet.
+      if (open || this.unclosed || rest.trim()) send(rest, !(this.deps.holdOpen && result.calls.length));
       this.history.push(...result.outputItems);
       const said = turn.spoken.trim();
       if (said) {
@@ -490,6 +499,7 @@ export class CallSession {
       if (turn.heard !== undefined) this.contextNotes.push(`[Note: The caller cut you off. They only heard: "${turn.heard.trim()}"]`);
 
       if (!result.calls.length) {
+        this.closeReply();
         this.turn = null;
         this.publishMetrics(turnStarted, firstWordAt, turn.heard !== undefined);
         return;
@@ -518,10 +528,19 @@ export class CallSession {
         return;
       }
     }
+    this.closeReply();
     this.publishMetrics(turnStarted, firstWordAt, false);
   }
 
+  private closeReply() {
+    if (!this.unclosed) return;
+    this.unclosed = false;
+    this.socket?.send({ type: 'text', token: '', last: true });
+  }
+
   private afterAbort(turn: Turn, step: number, userIndex: number, requeue: { context: string[]; triggers: string[]; caller: string[] }) {
+    // They cut in: the client has already dropped this reply.
+    this.unclosed = false;
     const said = turn.spoken.trim();
     if (said) {
       // Part of the answer reached the caller: keep exactly that, and note how much they heard.
@@ -548,9 +567,11 @@ export class CallSession {
   }
 
   /** Say something outside the model (filler, holding line, fallback). */
-  private say(text: string) {
+  private say(text: string, more = false) {
     if (!this.socket || this.ended) return;
-    this.socket.send({ type: 'text', token: text, last: true });
+    const last = !(more && this.deps.holdOpen);
+    this.unclosed = !last;
+    this.socket.send({ type: 'text', token: last ? text : `${text} `, last });
     this.speakingUntil = Math.max(Date.now(), this.speakingUntil) + this.speech(text);
     this.transcript.push({ who: this.employee.name, text });
     this.publish({ kind: 'employee.said', callSid: this.callSid, employee: this.active, name: this.employee.name, text });
@@ -562,7 +583,7 @@ export class CallSession {
       // Never talk over ourselves: wait until the last thing said has finished.
       if (Date.now() >= this.speakingUntil) {
         const lines = this.holdLinesOverride ?? this.employee.holdLines;
-        this.say(lines[this.holdIndex++ % lines.length]!);
+        this.say(lines[this.holdIndex++ % lines.length]!, true);
       }
       timer = setTimeout(hold, this.timing.holdEveryMs);
     };
@@ -638,7 +659,7 @@ export class CallSession {
     if (colleagueId === from) return { ok: false, error: 'That is you.' };
     // The caller hears the team at work: who is being asked, and who is still looking, never dead air.
     const first = colleague.name.split(/\s+/)[0];
-    if (this.turn && !this.turn.spoken.trim()) this.say(`Let me just check with ${first}.`);
+    if (this.turn && !this.turn.spoken.trim()) this.say(`Let me just check with ${first}.`, true);
     const before = this.holdLinesOverride;
     this.holdLinesOverride = [`${first}'s just looking now.`, `Still checking with ${first}, bear with me.`];
     const ac = new AbortController();

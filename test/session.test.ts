@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import type { CallSession } from '../src/realtime/session.js';
-import { fail, reply, say, settle, sleep, startCall, toolOutputs } from './helpers.js';
+import { z } from 'zod';
+import { CallSession as Session } from '../src/realtime/session.js';
+import { FakeSocket, FAST, ScriptedModel, setupMessage, fail, reply, say, settle, sleep, startCall, toolOutputs } from './helpers.js';
 
 const open: CallSession[] = [];
 afterEach(() => {
@@ -291,5 +293,25 @@ describe('when things go wrong', () => {
       assert.equal(JSON.parse(end.handoffData!).action, 'transfer');
       assert.ok(sms.sent.some((m) => m.body.includes('Alex has a leak')));
     }
+  });
+});
+
+describe('a call inside an app', () => {
+  it('keeps the reply open through “one moment” and a slow action, so the answer is still heard', async () => {
+    const model = new ScriptedModel([reply('', [{ name: 'slow_check', args: {} }], 1), reply('You have one post tomorrow.')]);
+    const slow = { name: 'slow_check', description: 'd', permission: 'auto' as const, schema: z.strictObject({}), describe: () => 'check', run: async () => (await sleep(1_200), { ok: true }) };
+    const made = await call([]);
+    made.workforce.tools.push(slow as never);
+    for (const e of Object.values(made.workforce.employees)) e.tools.push('slow_check');
+    const socket = new FakeSocket();
+    const session = new Session('CA2', { workforce: made.workforce, model, approvals: made.approvals, events: made.events, timing: { ...FAST, firstHoldMs: 20, holdEveryMs: 20 }, holdOpen: true });
+    await session.attach(socket, setupMessage());
+    const from = socket.sent.length;
+    say(session, 'What goes out tomorrow?');
+    await settle(session, 6_000);
+    const texts = socket.sent.slice(from).filter((m) => m.type === 'text') as { token: string; last: boolean }[];
+    assert.ok(texts.length >= 2, 'a holding line, then the answer');
+    assert.deepEqual(texts.map((t) => t.last), texts.map((_, i) => i === texts.length - 1), 'only the very end closes the reply');
+    assert.match(texts.map((t) => t.token).join(''), /You have one post tomorrow\./);
   });
 });
