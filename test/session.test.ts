@@ -263,7 +263,7 @@ describe('when things go wrong', () => {
     const { session, socket } = await call([reply('Is there anything else I can help with?'), reply('Thanks for calling, bye!', [{ name: 'end_call', args: { reason: 'done' } }])]);
     say(session, 'thanks for that');
     await settle(session);
-    say(session, 'that is all, bye');
+    say(session, 'right, see you then');
     await settle(session);
     await sleep(1_400);
     const end = socket.sent.at(-1)!;
@@ -275,11 +275,56 @@ describe('when things go wrong', () => {
     const { session, socket } = await call([reply('Is there anything else I can help with?'), reply('', [{ name: 'end_call', args: { reason: 'done' } }])]);
     say(session, 'thanks for that');
     await settle(session);
-    say(session, 'no that is everything, bye');
+    say(session, 'right, see you then');
     await settle(session);
     await sleep(2_500);
     assert.match(socket.spoken(), /Goodbye\./);
     assert.equal(socket.sent.at(-1)!.type, 'end');
+  });
+
+  for (const said of ['No, that’s all, thank you.', 'no thats all thankyou', "Nope, that's everything, cheers", 'No, thank you.', 'I’m all good, thanks', 'bye']) {
+    it(`says goodbye and hangs up at once when “${said}” answers “anything else?”`, async () => {
+      const { session, socket, model } = await call([reply('Done. Is there anything else I can help with?')]);
+      say(session, 'move my post to nine');
+      await settle(session);
+      say(session, said);
+      await sleep(1_400);
+      assert.match(socket.spoken(), /Okay, thanks for calling and have a wonderful day\. Goodbye\./);
+      assert.equal(socket.sent.at(-1)!.type, 'end');
+      assert.equal(model.requests.length, 1, 'no second answer is asked for');
+    });
+  }
+
+  it('hangs up on “that’s all, thank you” even when the employee didn’t ask', async () => {
+    const { session, socket } = await call([reply('I’ve moved it to nine.')]);
+    say(session, 'move my post to nine');
+    await settle(session);
+    say(session, "That's all, thank you.");
+    await sleep(1_400);
+    assert.match(socket.spoken(), /thanks for calling/);
+    assert.equal(socket.sent.at(-1)!.type, 'end');
+  });
+
+  for (const said of ['No, that’s all wrong', 'no thanks, move it to ten instead', 'that’s it', 'thank you', 'No.', 'that’s all I wanted to ask, but what about Friday?']) {
+    it(`carries on after “${said}” when nobody asked “anything else?”`, async () => {
+      const { session, socket } = await call([reply('Shall I move it to nine?'), reply('Okay.')]);
+      say(session, 'move my post');
+      await settle(session);
+      say(session, said);
+      await settle(session);
+      await sleep(200);
+      assert.equal(socket.sent.some((m) => m.type === 'end'), false);
+    });
+  }
+
+  it('does not drop a request still being answered when the caller says that’s all', async () => {
+    const { session, socket, model } = await call([reply('Moving it now.', [], 60), reply('Moved. Anything else?')]);
+    say(session, 'move my post to nine');
+    await sleep(20);
+    say(session, "That's all, thanks");
+    await settle(session);
+    assert.ok(model.requests.length >= 2, 'the request is still answered');
+    assert.equal(socket.sent.some((m) => m.type === 'end'), false);
   });
 
   it('a transfer hands Twilio the summary for the owner', async () => {

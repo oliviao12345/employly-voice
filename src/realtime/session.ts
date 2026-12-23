@@ -75,9 +75,24 @@ const GOODBYE = /\b(bye|bye[- ]bye|goodbye|good bye|cheerio|take care|see you|sp
 /** The question every call ends on. */
 const ASKED_ANYTHING_ELSE = /\banything else\b/i;
 /** “No, that’s all, thanks” and the like: the whole reply is a way of saying they’re finished. */
-const NO_MORE_MARK = /\b(no|nope|nah|nothing|that(['’]s| is) (all|it|everything)|i(['’]m| am) (good|fine|done|all set|all good)|all good|all sorted)\b/i;
-const NO_MORE = /^(?:(?:no|nope|nah|nothing(?: else)?|that(?:['’]s| is) (?:all|it|everything|fine|great)|i(?:['’]m| am) (?:good|fine|done|all set|all good)|all good|all sorted|thanks|thank you|cheers|ok|okay|great|lovely|perfect|brilliant|then|so much|very much|for (?:now|today)|i think)(?![\w'’])[\s,.!-]*)+$/i;
-export const confirmsNoMore = (said: string) => NO_MORE_MARK.test(said) && NO_MORE.test(said.trim());
+const CLOSING_WORDS = /^(?:(?:no|nope|nah|yeah|nothing(?: else)?|that(?:'s| is| will be|'ll be) (?:all|it|everything)|that(?:'s| is) (?:fine|great|me done)|i(?:'m| am) (?:all )?(?:good|fine|done|set|sorted)|all (?:good|sorted|set|done)|thanks|thank you|cheers|ok|okay|alright|all right|great|lovely|perfect|brilliant|wonderful|then|so much|very much|for (?:now|today|your help|that)|i think|bye(?: bye)?|goodbye)(?: |$))+$/;
+const DECLINES = /\b(no|nope|nah|nothing|that(?:'s| is| will be|'ll be) (?:all|it|everything)|i(?:'m| am) (?:all )?(?:good|fine|done|set|sorted)|all (?:good|sorted|set|done))\b/;
+/** Speech-to-text writes these in several ways. */
+const plain = (said: string) =>
+  said.toLowerCase().replace(/’/g, "'").replace(/\bthats\b/g, "that's").replace(/\bthankyou\b/g, 'thank you').replace(/\bim\b/g, "i'm").replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+export const confirmsNoMore = (said: string) => {
+  const t = plain(said);
+  return CLOSING_WORDS.test(t) && DECLINES.test(t);
+};
+/** Unmistakably finished, whatever was asked: “that’s all, thank you”, “nothing else, thanks”, “no, that’s it”. */
+export const saysFinished = (said: string) => {
+  const t = plain(said);
+  if (!CLOSING_WORDS.test(t)) return false;
+  if (/\b(that(?:'s| is| will be|'ll be) (?:all|everything)|nothing else)\b/.test(t)) return /\b(no|nope|nah|nothing|thanks|thank you|cheers|bye|goodbye)\b/.test(t);
+  return /\b(no|nope|nah)\b.*\bthat(?:'s| is) it\b/.test(t);
+};
+/** Said the moment the caller confirms they're finished (owner of Employly, 23 Dec 2026). */
+export const CLOSING_GOODBYE = 'Okay, thanks for calling and have a wonderful day. Goodbye.';
 
 /** Foul language aimed at the employee or the call. Plain word list, so it never depends on the model noticing. */
 const FOUL = /\b(fuck\w*|f+u+c+k+\w*|shit\w*|bullshit|cunt\w*|bastard\w*|bitch\w*|wank\w*|twat\w*|prick|dickhead|arsehole|asshole|piss\s?off|motherfucker\w*|slag|bollocks)\b/i;
@@ -332,6 +347,9 @@ export class CallSession {
     this.lastCallerFinalAt = Date.now();
     // Finished: they said goodbye, or answered “anything else?” with a no.
     this.callerSaidGoodbye = GOODBYE.test(said) || (ASKED_ANYTHING_ELSE.test(this.lastEmployeeLine()) && confirmsNoMore(said));
+    // Nothing else is waiting for an answer and they've said they're finished: say goodbye and hang up, without asking the model.
+    const answering = this.callerQueue.length > 0 || this.triggerNotes.length > 0 || this.turn?.phase === 'acting' || (!!this.loop && !this.turn?.spoken);
+    const done = !this.fallback && !answering && (saysFinished(said) || (ASKED_ANYTHING_ELSE.test(this.lastEmployeeLine()) && (confirmsNoMore(said) || (GOODBYE.test(said) && CLOSING_WORDS.test(plain(said))))));
     if (FOUL.test(said)) {
       this.foulStrikes++;
       this.triggerNotes.push(
@@ -343,6 +361,12 @@ export class CallSession {
     this.policy.callerTurns++;
     this.transcript.push({ who: 'Caller', text: said });
     this.publish({ kind: 'caller.said', callSid: this.callSid, text: said });
+    if (done) {
+      this.turn?.ac.abort();
+      this.say(CLOSING_GOODBYE);
+      void this.finish({ kind: 'hangup', reason: 'caller confirmed that was all' });
+      return;
+    }
     if (this.fallback) {
       void this.continueFallback(said);
       return;
