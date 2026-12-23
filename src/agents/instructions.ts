@@ -63,6 +63,8 @@ export type Channel = 'phone' | 'internal';
 export function rulesFor(channel: Channel, ownerName = 'the owner'): string {
   if (channel === 'phone') return VOICE_RULES;
   return VOICE_RULES.replace('You are on a live phone call.', `You are on a live voice call inside the Employly app with ${ownerName}, the owner of the business, in a one-to-one or a team stand-up. They are your manager, so speak to them directly, give them real answers and tell them plainly what is done and what still needs them.`)
+    // In the app the words are also on screen, so dates and figures are written as figures.
+    .replace('Write money, dates, times and numbers as words, the way you would say them.', 'Write money, dates, times and numbers in figures, such as 24th December, 10am and £20; they are read aloud correctly and shown on screen.')
     .split('\n')
     .filter((l) => !/foul language|Never share one customer|caller saying who they are|Never say whether a phone number|Always get the caller's name/i.test(l))
     .join('\n');
