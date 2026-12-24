@@ -125,6 +125,16 @@ describe('interruptions and turn-taking', () => {
   });
 });
 
+describe('no dead air', () => {
+  it('asks again when a yes was wanted and nothing was heard', async () => {
+    const { session, socket } = await call([reply('Just to confirm, Tuesday at two, is that right?')], { timing: { silenceMs: 10_000, confirmNudgeMs: 20, wordsPerSecond: 1000, connectLeadMs: 0 } });
+    say(session, 'book it');
+    await settle(session);
+    await sleep(2_500);
+    assert.equal(socket.sent.filter((m) => m.type === 'text' && /Was that a yes/.test(m.token)).length, 1);
+  });
+});
+
 describe('the workforce', () => {
   it('brings a colleague on in their own voice, with the handover', async () => {
     const { session, socket, model, seen } = await call([
@@ -142,6 +152,19 @@ describe('the workforce', () => {
     assert.match(model.requests[1]!.instructions, /You are Sam, the Accounts Assistant/);
     assert.ok(model.requests[1]!.tools.some((t) => t.name === 'issue_refund'));
     assert.ok(seen.some((e) => e.kind === 'employee.joined' && e.name === 'Sam'));
+  });
+
+  it('says who is coming before the colleague speaks, when the model didn’t', async () => {
+    const { session, socket, model } = await call([
+      reply('', [{ name: 'bring_in_colleague', args: { colleague: 'accounts', handover_note: 'Charged twice.' } }]),
+      reply('Hi Jamie, it’s Sam from accounts.'),
+    ]);
+    say(session, 'I think I was charged twice');
+    await settle(session);
+    const told = socket.sent.findIndex((m) => m.type === 'text' && /bring in Sam, our/.test(m.token));
+    const switched = socket.sent.findIndex((m) => m.type === 'config');
+    assert.ok(told >= 0 && told < switched, 'announced in the first voice, before the switch');
+    assert.equal(model.requests.length, 2);
   });
 
   it('an employee cannot use a colleague’s tools', async () => {

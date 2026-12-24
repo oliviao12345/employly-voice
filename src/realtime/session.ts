@@ -13,6 +13,8 @@ export interface Timing {
   phraseFlushMs: number;
   /** Quiet for this long after we finish speaking: check the caller is still there. */
   silenceMs: number;
+  /** Asked for a yes and heard nothing: ask again this soon (speech recognition can miss a single short word). */
+  confirmNudgeMs: number;
   /**
    * Extra wait before answering when the caller is probably mid-way through something they're spelling or reading out
    * (we just asked for an email, number or spelling, or what they said so far ends unfinished). A pause while spelling
@@ -41,6 +43,7 @@ export const DEFAULT_TIMING: Timing = {
   fillerMs: 2_200,
   phraseFlushMs: 300,
   silenceMs: 7_000,
+  confirmNudgeMs: 5_000,
   patienceMs: 1_800,
   approvalWaitMs: 20_000,
   firstHoldMs: 2_500,
@@ -119,6 +122,8 @@ interface Turn {
   phase: 'thinking' | 'acting';
 }
 
+/** A question that needs a yes before anything happens. */
+const ASKS_YES = /(say yes|is that right|is that correct|shall i|can i confirm)[^?]*\?\s*$|\byes\b[^?]*\?\s*$/i;
 const FILLERS = ['Mm-hm, one sec.', 'Okay, let me think.', 'Right, bear with me.', 'Sure, just a moment.'];
 const YES = /\b(yes|yeah|yep|correct|that's right|that is right|sure|please|fine|ok|okay)\b/i;
 
@@ -184,6 +189,8 @@ export class CallSession {
   private silenceTimer: NodeJS.Timeout | null = null;
   private patienceTimer: NodeJS.Timeout | null = null;
   private silenceStrikes = 0;
+  /** Already asked “was that a yes?” since the caller last spoke. */
+  private nudged = false;
   private wrapUpTimer: NodeJS.Timeout | null = null;
   private endPlan: EndPlan | null = null;
   private fallback: { step: 'name' | 'number' | 'message'; name?: string; number?: string } | null = null;
@@ -370,6 +377,7 @@ export class CallSession {
   private onPrompt(text: string, last: boolean) {
     this.clearSilenceTimer();
     this.silenceStrikes = 0;
+    this.nudged = false;
     // They're speaking again: whatever we were waiting for, they haven't finished.
     this.clearPatience();
     if (!last) return; // partial: the caller is still talking
@@ -489,6 +497,8 @@ export class CallSession {
     const turnStarted = triggeredByCaller && this.lastCallerFinalAt ? this.lastCallerFinalAt : Date.now();
     let firstWordAt = 0;
 
+    // Whether the caller has heard anything yet in this exchange: until they have, every step is covered by a filler.
+    let answered = false;
     for (let step = 0; step < this.timing.maxSteps && !this.ended; step++) {
       if (this.pendingVoiceSwitch) this.switchVoice();
       const turn: Turn = { ac: new AbortController(), spoken: '', phase: 'thinking' };
@@ -506,12 +516,12 @@ export class CallSession {
         this.socket?.send({ type: 'text', token, last });
       };
       const filler =
-        step === 0 && triggeredByCaller
+        !answered && triggeredByCaller
           ? setTimeout(() => {
               if (turn.spoken || turn.ac.signal.aborted) return;
               send(FILLERS[Math.floor(Math.random() * FILLERS.length)]!, !this.deps.holdOpen);
               turn.spoken += ' ';
-            }, this.timing.fillerMs)
+            }, step === 0 ? this.timing.fillerMs : Math.max(0, this.timing.fillerMs - (Date.now() - turnStarted)))
           : null;
 
       let result: ModelResult;
@@ -548,6 +558,7 @@ export class CallSession {
       if (open || this.unclosed || rest.trim()) send(rest, !(this.deps.holdOpen && result.calls.length));
       this.history.push(...result.outputItems);
       const said = turn.spoken.trim();
+      if (said) answered = true;
       if (said) {
         this.speakingUntil = Math.max(Date.now(), this.speakingUntil) + this.speech(said);
         this.transcript.push({ who: this.employee.name, text: said });
@@ -671,6 +682,12 @@ export class CallSession {
   private handoff(to: string, note: string) {
     const e = this.workforce.employees[to];
     if (!e) return;
+    // The caller is always told before someone new speaks. The model is asked to say so, but doesn't always.
+    const first = e.name.split(/\s+/)[0]!;
+    const heard = this.turn?.spoken.toLowerCase() ?? '';
+    if (this.turn && !heard.includes(first.toLowerCase()) && !heard.includes(e.title.toLowerCase())) {
+      this.say(`I’ll bring in ${first === e.title ? 'our' : `${first}, our`} ${e.title} to help with that.`, true);
+    }
     this.active = to;
     this.pendingVoiceSwitch = true;
     this.contextNotes.push(`[Note: Handover to you, ${e.name}: ${note}]`);
@@ -835,7 +852,18 @@ export class CallSession {
   private startSilenceTimer() {
     this.clearSilenceTimer();
     if (this.ended || this.fallback) return;
-    const wait = Math.max(0, this.speakingUntil - Date.now()) + this.timing.silenceMs;
+    const playing = Math.max(0, this.speakingUntil - Date.now());
+    // Not on a call the owner leads or one that waits in silence by design.
+    if (!this.nudged && this.silenceStrikes === 0 && !this.deps.ownerEnds && this.timing.silenceMs < 300_000 && this.timing.confirmNudgeMs < this.timing.silenceMs && ASKS_YES.test(this.lastEmployeeLine())) {
+      this.silenceTimer = setTimeout(() => {
+        if (this.loop || this.ended) return;
+        this.nudged = true;
+        this.say('Sorry, I didn’t catch that. Was that a yes?');
+        this.startSilenceTimer();
+      }, playing + this.timing.confirmNudgeMs).unref();
+      return;
+    }
+    const wait = playing + this.timing.silenceMs;
     this.silenceTimer = setTimeout(() => {
       if (this.loop || this.ended) return;
       this.silenceStrikes++;
