@@ -685,7 +685,7 @@ export class CallSession {
     // The caller is always told before someone new speaks. The model is asked to say so, but doesn't always.
     const first = e.name.split(/\s+/)[0]!;
     const heard = this.turn?.spoken.toLowerCase() ?? '';
-    if (this.turn && !heard.includes(first.toLowerCase()) && !heard.includes(e.title.toLowerCase())) {
+    if (this.turn && !this.deps.holdOpen && !heard.includes(first.toLowerCase()) && !heard.includes(e.title.toLowerCase())) {
       this.say(`I’ll bring in ${first === e.title ? 'our' : `${first}, our`} ${e.title} to help with that.`, true);
     }
     this.active = to;
