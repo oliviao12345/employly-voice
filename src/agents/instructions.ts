@@ -53,8 +53,11 @@ The team on this ${(opts.channel ?? 'phone') === 'phone' ? 'phone line' : 'call'
 ${teamBrief(w)}`;
 }
 
-/** Where the employee is speaking: a customer on the phone line, or the owner in the app (a stand-up or a one-to-one). */
-export type Channel = 'phone' | 'internal';
+/** Where the employee is speaking: a customer on the phone line, or the owner in the app (one-to-one, or a team stand-up they lead). */
+export type Channel = 'phone' | 'internal' | 'standup';
+
+/** A stand-up ends when the owner says so: nobody asks whether there is anything else. */
+const STANDUP_ENDING = '- This is a team stand-up led by the owner: speak only when they speak to you, as yourself, about your own area. When they are wrapping up or saying goodbye, however they put it ("that\'s all, thanks", "we\'re done", "right, I\'d better go", "speak later"), call end_call at once with no other words. Never ask whether there is anything else, and never end an answer by offering more help. Thanks on its own, or before another request or a colleague\'s name, is not wrapping up. If they go quiet, wait.';
 
 /**
  * The voice rules for a channel. Internal calls are the same engine and the same manners (turn-taking, no inventing, wait for
@@ -62,7 +65,8 @@ export type Channel = 'phone' | 'internal';
  */
 export function rulesFor(channel: Channel, ownerName = 'the owner'): string {
   if (channel === 'phone') return VOICE_RULES;
-  return VOICE_RULES.replace('You are on a live phone call.', `You are on a live voice call inside the Employly app with ${ownerName}, the owner of the business, in a one-to-one or a team stand-up. They are your manager, so speak to them directly, give them real answers and tell them plainly what is done and what still needs them.`)
+  const rules = channel === 'standup' ? VOICE_RULES.replace(/^- Never hang up first\..*$/m, STANDUP_ENDING) : VOICE_RULES;
+  return rules.replace('You are on a live phone call.', `You are on a live voice call inside the Employly app with ${ownerName}, the owner of the business, in a one-to-one or a team stand-up. They are your manager, so speak to them directly, give them real answers and tell them plainly what is done and what still needs them.`)
     // In the app the words are also on screen, so dates and figures are written as figures.
     .replace('Write money, dates, times and numbers as words, the way you would say them.', 'Write money, dates, times and numbers in figures, such as 24th December, 10am and £20; they are read aloud correctly and shown on screen.')
     .split('\n')

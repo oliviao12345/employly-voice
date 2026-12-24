@@ -85,7 +85,7 @@ export function setupMessage(from = '+447700900999', extra: Partial<Setup> = {})
   return { type: 'setup', sessionId: 'VX1', callSid: 'CA1', from, to: '+443330000000', customParameters: {}, ...extra } as Setup;
 }
 
-export async function startCall(steps: Step[], opts: { from?: string; timing?: Partial<Timing>; ownerPhone?: string; tweak?: (w: Workforce) => void } = {}) {
+export async function startCall(steps: Step[], opts: { from?: string; timing?: Partial<Timing>; ownerPhone?: string; tweak?: (w: Workforce) => void; ownerEnds?: boolean } = {}) {
   const model = new ScriptedModel(steps);
   const socket = new FakeSocket();
   const sms = new FakeSms();
@@ -96,7 +96,7 @@ export async function startCall(steps: Step[], opts: { from?: string; timing?: P
   opts.tweak?.(workforce);
   const seen: StampedEvent[] = [];
   events.on('event', (e: StampedEvent) => seen.push(e));
-  const session = new CallSession('CA1', { workforce, model, approvals, events, timing: { ...FAST, ...opts.timing } });
+  const session = new CallSession('CA1', { workforce, model, approvals, events, ownerEnds: opts.ownerEnds, timing: { ...FAST, ...opts.timing } });
   await session.attach(socket, setupMessage(opts.from));
   return { session, model, socket, sms, events, seen, approvals, backend, workforce };
 }

@@ -67,6 +67,8 @@ export interface SessionDeps {
    * action don't close the reply, so the answer that follows isn't thrown away. The phone line doesn't need it.
    */
   holdOpen?: boolean;
+  /** A meeting the owner leads (a stand-up): it ends as soon as they're wrapping up, without "anything else?" first. */
+  ownerEnds?: boolean;
 }
 
 /** The caller saying goodbye themselves: an employee never hangs up first. */
@@ -338,6 +340,26 @@ export class CallSession {
     }
   }
 
+  /**
+   * The app hands the floor to the colleague the owner named or tapped, so they answer next in their own voice
+   * without a model step to bring them in. False when they aren't on this call.
+   */
+  floor(id: string): boolean {
+    const e = this.workforce.employees[id];
+    if (!e || this.ended) return false;
+    if (id === this.active) return true;
+    if (this.turn && this.turn.phase === 'thinking') this.turn.ac.abort();
+    this.active = id;
+    this.pendingVoiceSwitch = true;
+    this.note(`You are now ${e.name}, the ${e.title}, and the owner is speaking to you. Earlier answers above may be your colleagues', not yours.`);
+    return true;
+  }
+
+  /** Something the app knows that the employee needs for their next reply. The caller never hears it as such. */
+  note(text: string) {
+    this.contextNotes.push(`[Note: ${text}]`);
+  }
+
   /** The WebSocket closed. If we didn't end the call ourselves, Twilio may reconnect; keep the state. */
   detach(socket: RelaySocket) {
     if (this.socket === socket) this.socket = null;
@@ -555,7 +577,7 @@ export class CallSession {
       if (this.endPlan) {
         // Never hang up without a goodbye: some replies end the call with no words at all.
         const since = this.transcript.slice(this.transcript.map((t) => t.who).lastIndexOf('Caller') + 1);
-        if (this.endPlan.kind === 'hangup' && !since.some((t) => FAREWELL.test(t.text))) this.say('Thank you, have a wonderful day. Goodbye.');
+        if (this.endPlan.kind === 'hangup' && !since.some((t) => FAREWELL.test(t.text))) this.say(this.deps.ownerEnds ? CLOSING_GOODBYE : 'Thank you, have a wonderful day. Goodbye.');
         await this.finish(this.endPlan);
         return;
       }
@@ -670,7 +692,7 @@ export class CallSession {
       consult: (colleague, question) => this.consult(colleague, question),
       endCall: (reason) => {
         const asked = this.transcript.some((t) => t.who !== 'Caller' && OFFERED.test(t.text));
-        if (this.foulStrikes < 2 && !(asked && (this.callerSaidGoodbye || this.mayBeFinished))) return false;
+        if (!this.deps.ownerEnds && this.foulStrikes < 2 && !(asked && (this.callerSaidGoodbye || this.mayBeFinished))) return false;
         this.endPlan = { kind: 'hangup', reason };
         return true;
       },
