@@ -556,6 +556,8 @@ export class CallSession {
       if (turn.heard !== undefined) this.contextNotes.push(`[Note: The caller cut you off. They only heard: "${turn.heard.trim()}"]`);
 
       if (!result.calls.length) {
+        // In a meeting the owner leads, their words are never met with silence.
+        if (this.deps.ownerEnds && triggeredByCaller && step === 0 && !said) this.say('You’re welcome.');
         this.closeReply();
         this.turn = null;
         this.publishMetrics(turnStarted, firstWordAt, turn.heard !== undefined);

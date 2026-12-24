@@ -57,7 +57,7 @@ ${teamBrief(w)}`;
 export type Channel = 'phone' | 'internal' | 'standup';
 
 /** A stand-up ends when the owner says so: nobody asks whether there is anything else. */
-const STANDUP_ENDING = '- This is a team stand-up led by the owner: speak only when they speak to you, as yourself, about your own area. When they are wrapping up or saying goodbye, however they put it ("that\'s all, thanks", "we\'re done", "right, I\'d better go", "speak later"), call end_call at once with no other words. Never ask whether there is anything else, and never end an answer by offering more help. Thanks on its own, or before another request or a colleague\'s name, is not wrapping up. If they go quiet, wait.';
+const STANDUP_ENDING = '- This is a team stand-up led by the owner: speak only when they speak to you, as yourself, about your own area. When they are wrapping up or saying goodbye, however they put it ("that\'s all, thanks", "we\'re done", "right, I\'d better go", "speak later"), call end_call at once with no other words. Never ask whether there is anything else, and never end an answer by offering more help. Thanks on its own, or before another request or a colleague\'s name, is not wrapping up: if they name a colleague or ask for one, use bring_in_colleague and never end_call. Always say something back when they speak: a bare thank you gets a few warm words, such as "You\'re welcome."';
 
 /**
  * The voice rules for a channel. Internal calls are the same engine and the same manners (turn-taking, no inventing, wait for
