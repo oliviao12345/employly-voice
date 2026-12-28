@@ -100,7 +100,7 @@ sequenceDiagram
 
 ## Why it feels like talking to a person
 
-Conversation Relay does speech recognition, the voice and turn-taking. The engine in [`src/relay/session.ts`](src/relay/session.ts) does the conversation:
+Conversation Relay does speech recognition, the voice and turn-taking. The engine in [`src/realtime/session.ts`](src/realtime/session.ts) does the conversation:
 
 ```mermaid
 stateDiagram-v2
@@ -130,7 +130,7 @@ stateDiagram-v2
 
 A caller's yes covers the details read back to them: a tool's `confirmKey` names which ones (time and email for a booking), so a reworded note doesn't loop back to another read-back, while a different time always needs a fresh yes.
 
-A caller can say anything, and a model can be talked into anything, so every action goes through [`src/policy/permissions.ts`](src/policy/permissions.ts):
+A caller can say anything, and a model can be talked into anything, so every action goes through [`src/actions/gateway.ts`](src/actions/gateway.ts):
 
 | Level | Examples | Rule |
 |---|---|---|
@@ -225,7 +225,7 @@ Employly runs the same engine inside its own app: it supplies a Workforce built 
 
 ## The two demo businesses
 
-**Northgate Heating and Plumbing** is the one you can run from this repository. Customer phone numbers use Ofcom's drama range (07700 900xxx). Swap [`src/business/demo.ts`](src/business/demo.ts) for your own profile, or implement `BusinessBackend` to connect a real diary and accounts system.
+**Northgate Heating and Plumbing** is the one you can run from this repository. Customer phone numbers use Ofcom's drama range (07700 900xxx). Swap [`demo/northgate/demo.ts`](demo/northgate/demo.ts) for your own profile, or implement `BusinessBackend` ([`demo/northgate/backend.ts`](demo/northgate/backend.ts)) to connect a real diary and accounts system.
 
 **Northmere House** is the one on the phone number above. Its live calendar, texts, emails and records are part of the private Employly app. [`demo/northmere`](demo/northmere) holds a simplified version of its price rules and call actions, which you can try in the terminal with [`scripts/simulate-northmere.ts`](scripts/simulate-northmere.ts).
 
