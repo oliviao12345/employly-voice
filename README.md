@@ -8,23 +8,36 @@ Powered by **Twilio Conversation Relay**, the receptionist holds a natural phone
 
 Rather than answering and taking a message, Employly Voice is built to resolve the enquiry from start to finish, with permissions enforced in code, the owner in control, and a warm hand-over to a person whenever it's needed.
 
-> Built for the [Twilio Voice AI Hackathon](https://twilio.devpost.com/) (Track 1: The Voice AI Agent). Employly Voice is the conversation engine behind every [Employly](https://www.employly.ai) AI employee.
+> Built for the [Twilio Voice AI Hackathon](https://twilio.devpost.com/) (Track 1: The Voice AI Agent). Employly Voice is the conversation engine behind calls with [Employly](https://www.employly.ai) AI employees.
 
 ---
 
 ## Call it
 
-**+44 333 011 7861**: Northgate Heating and Plumbing, a demo business. *(The line goes live when the server is deployed.)*
+**+44 333 011 7861** answers for **Northmere House**, a fictional wedding and events venue in Hertfordshire. It is Employly Voice running inside the Employly app, at any hour. Calls are recorded and transcribed.
 
-Try being a customer. Say you're **Jamie Taylor, postcode B S 3 1 A B**, and that you think you were charged twice for last week's boiler repair. Or ask for a boiler service, a quote for a new boiler, or to speak to a person (or press 0).
+**Amelia**, the AI receptionist, picks up. **James**, the AI events manager, takes over in his own voice for anything that needs him.
+
+Try planning a wedding:
+
+| Say | What happens |
+|---|---|
+| "Is the 19th of June next year free?" | Amelia checks the venue's connected calendar before answering. |
+| "What would a Saturday cost for 100 guests, with classic catering and a drinks reception?" | An estimate worked out from the venue's stored prices, never by the model. |
+| "Can I come and see it?" | Free viewing times are offered, read back and booked after your yes. |
+| "Can you text me that?" or "Can you email me the details?" | A confirmation goes to the number you are calling from, or to the email address you confirm, with the address, parking and directions. |
+| "Can we bring our own caterer?" or "Can you do a discount?" | Amelia brings in James, who records it for the manager and says how and when you will hear back. Neither of them can approve it. |
+| "I booked a viewing earlier, is it in the diary?" | It is looked up by your number, and can be moved or cancelled after your yes. |
+
+Please only book under a test name if you are just trying it out.
 
 ## The AI workforce behind the phone
 
 [Employly](https://www.employly.ai) gives small businesses a team of AI employees, each with their own job, tools and permissions. In the Employly app they work day to day: answering email, running social media, chasing invoices, researching competitors and more. **Employly Voice is how that team takes part in a phone call.** The Receptionist answers, and the other employees join the call when their skills are needed.
 
-This repository holds the voice engine and the call versions of five employees. The rest of Employly (the app, the web and mobile dashboards, the email, social and accounting integrations) is not part of this repository.
+This repository holds the voice engine and a standalone demo business, **Northgate Heating and Plumbing**, with the call versions of five employees. The names and examples from here down are the Northgate demo unless they say otherwise. The rest of Employly (the app, the web and mobile dashboards, the email, social and accounting integrations) is not part of this repository.
 
-| Employee | Name in the demo | In the Employly app | On a call (in this repository) |
+| Employee | Name in the Northgate demo | In the Employly app | On a call (in this repository) |
 |---|---|---|---|
 | **Receptionist** | Ava | Answers the business's phone line, takes messages and passes enquiries on. | Answers every call, recognises returning callers, answers general questions, checks who's calling, brings in the right colleague, takes messages, transfers to the owner. |
 | **Executive Assistant** | Leo | Manages the owner's diary, inbox and daily briefing. | Finds times, books, moves and cancels appointments (after the caller confirms). |
@@ -54,7 +67,7 @@ Employly also has a **Social Media Manager** and a **Market Research Analyst**. 
 | "Can I book a service too?" | **Leo** (Executive Assistant) offers the soonest times, reads the booking back and only books after your yes. |
 | "Can I speak to someone?" / press 0 | A warm transfer to the owner, who gets a text summary first so you never repeat yourself. No answer? You're back with the AI team, same conversation. |
 
-### The demo call, step by step
+### A Northgate demo call, step by step
 
 ```mermaid
 sequenceDiagram
@@ -63,7 +76,7 @@ sequenceDiagram
   participant T as Twilio Conversation Relay
   participant E as Employly Voice
   participant O as Owner (Chris)
-  Caller->>T: rings +44 333 011 7861
+  Caller->>T: rings the demo server's number
   T->>E: setup (CallSid, caller's number)
   T-->>Caller: "Hi, is that Jamie? ... it's Ava" (personalised greeting)
   Caller->>T: "I think I was charged twice"
@@ -107,7 +120,7 @@ stateDiagram-v2
 - **Interruptions, handled properly.** Cut in and generation stops at once. The engine keeps exactly what you heard (Twilio's `utteranceUntilInterrupt`), so the next reply doesn't repeat itself or assume you heard the rest.
 - **No double answers.** Add to what you said before the reply starts ("…and the radiators are cold") and the half-made answer is dropped; both parts are answered together.
 - **Semantic turn-taking.** Twilio Turn Detection waits for the end of your thought, not the first pause ("my postcode is… B S 3…").
-- **Natural, steady voices.** Each employee has their own ElevenLabs v4 voice at stability 0.45 (`-v4-0.45_0.8`): expressive enough to sound like a person, steady enough not to swing between sentences. Text reaches the voice in whole phrases rather than word fragments, and prices, dates and reference numbers are written the way people say them ("one hundred and eighty pounds", "invoice ten forty-two").
+- **Natural, steady voices.** Each employee has their own ElevenLabs voice. The engine's default is v4 at stability 0.45 (`-v4-0.45_0.8`), and the live Employly line uses `v3_conversational`. The default is expressive enough to sound like a person, steady enough not to swing between sentences. Text reaches the voice in whole phrases rather than word fragments, and prices, dates and reference numbers are written the way people say them ("one hundred and eighty pounds", "invoice ten forty-two").
 - **A team you can hear.** When the receptionist checks with a colleague, the caller hears it ("Let me just check with Leo", "Leo says Tuesday at nine is free"). Employees who don't take calls (`consultable: true`) can still be asked a quick question with read-only actions, but never brought onto the line.
 - **No dead air.** A short "Mm-hm, one sec" if the first word is slow, a fitting holding line during slow work ("Still waiting to hear back from Chris"), a gentle "Are you still there?" when the line goes quiet.
 - **Graceful failure.** If the AI model is unavailable mid-call, the engine switches to a scripted message-taking flow: the caller is still helped and the owner still gets the message.
@@ -150,7 +163,7 @@ On top of that, each employee can only use their own tools (Sam can't book jobs;
 
 ```mermaid
 flowchart LR
-  Caller(("Caller")) -- phone call --> Twilio["Twilio Voice<br/>+44 333 011 7861"]
+  Caller(("Caller")) -- phone call --> Twilio["Twilio Voice"]
   Twilio -- "POST /twilio/voice → TwiML" --> Server
   Twilio <-- "Conversation Relay WebSocket<br/>STT: Deepgram · TTS: ElevenLabs" --> Session
   subgraph Server["Employly Voice (Node.js)"]
@@ -167,7 +180,7 @@ flowchart LR
   Twilio -- "Dial: warm transfer" --> Owner
 ```
 
-- **Twilio Conversation Relay** answers, transcribes (Deepgram nova-3 with business-specific hints), speaks (ElevenLabs v4) and detects interruptions and turn ends.
+- **Twilio Conversation Relay** answers, transcribes (Deepgram nova-3 with business-specific hints), speaks (ElevenLabs) and detects interruptions and turn ends.
 - **`CallSession`** streams model output into Conversation Relay as phrases, switches voices with `config` messages when a colleague joins, and ends or hands over the call with an `end` message carrying `handoffData`.
 - **OpenAI Responses API**: one shared conversation; each employee has their own stable instructions and tools (cached per employee). Nothing is stored on OpenAI's side (`store: false`).
 - **Twilio Programmable Messaging**: owner approvals, confirmations and after-call summaries.
@@ -210,9 +223,11 @@ scripts/simulate.ts          talk to the engine in the terminal (--owner to call
 
 Employly runs the same engine inside its own app: it supplies a Workforce built from the business's real hired employees and actions, and keeps its data, integrations and billing private.
 
-## The demo business
+## The two demo businesses
 
-Northgate Heating and Plumbing is fictional. Customer phone numbers use Ofcom's drama range (07700 900xxx). Swap [`src/business/demo.ts`](src/business/demo.ts) for your own profile, or implement `BusinessBackend` to connect a real diary and accounts system.
+**Northgate Heating and Plumbing** is the one you can run from this repository. Customer phone numbers use Ofcom's drama range (07700 900xxx). Swap [`src/business/demo.ts`](src/business/demo.ts) for your own profile, or implement `BusinessBackend` to connect a real diary and accounts system.
+
+**Northmere House** is the one on the phone number above. Its live calendar, texts, emails and records are part of the private Employly app. [`demo/northmere`](demo/northmere) holds a simplified version of its price rules and call actions, which you can try in the terminal with [`scripts/simulate-northmere.ts`](scripts/simulate-northmere.ts).
 
 ## Licence
 
