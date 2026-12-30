@@ -7,6 +7,20 @@ export interface PolicyState {
   /** Counts the caller's finished turns. A confirmation only counts if the caller has spoken since the read-back. */
   callerTurns: number;
   proposals: Map<string, { turn: number; summary: string }>;
+  /** The caller's latest clear yes or no, and the turn it came in. Anything else they say leaves it as it was. */
+  answer?: { turn: number; yes: boolean };
+}
+
+/** Words that withdraw or change what was read back. */
+const SAYS_NO = /\b(no|nope|nah|not|don'?t|do not|never|wait|stop|hold on|hang on|wrong|incorrect|isn'?t|actually|instead|but|change)\b/;
+const SAYS_YES = /\b(yes|yeah|yep|yup|aye|correct|that'?s (?:right|fine|correct|perfect|great)|sure|ok|okay|alright|go (?:ahead|for it|on)|do (?:it|that)|please do|(?:book|send|post|move|cancel|save) (?:it|that|them|me|us)|sounds (?:good|great|fine|perfect)|perfect|lovely|great|fine|absolutely|definitely|of course|confirm(?:ed)?)\b/;
+
+/** true: a clear yes. false: a no or a change. undefined: neither, so it confirms nothing. */
+export function readAnswer(said: string): boolean | undefined {
+  const t = said.toLowerCase().replace(/’/g, "'").replace(/\b(no problem|no worries|not a problem|why not)\b/g, ' ');
+  if (SAYS_NO.test(t)) return false;
+  if (/\?\s*$/.test(t)) return undefined;
+  return SAYS_YES.test(t) ? true : undefined;
 }
 
 export function newPolicyState(): PolicyState {
@@ -172,17 +186,24 @@ export async function executeTool(call: FunctionCall, ctx: ToolContext, policy: 
     };
   }
 
+  // Anything that would stop the action is said now, before the caller is asked to confirm it.
+  const stopped = level === 'confirm' || level === 'owner' ? await def.precheck?.(input, ctx) : null;
+  if (stopped) return done(stopped, 'Not done');
+
   if (level === 'confirm') {
     const key = `${call.name}:${def.confirmKey ? def.confirmKey(input) : stable(input)}`;
     const proposal = policy.proposals.get(key);
-    if (!proposal || policy.callerTurns <= proposal.turn) {
-      if (!proposal) policy.proposals.set(key, { turn: policy.callerTurns, summary });
+    const said = policy.answer;
+    const confirmed = !!proposal && !!said?.yes && said.turn > proposal.turn;
+    if (!proposal || !confirmed) {
+      // After a no or a change, only a yes given from here on counts.
+      if (!proposal || (said && !said.yes && said.turn > proposal.turn)) policy.proposals.set(key, { turn: policy.callerTurns, summary });
       return {
         result: {
           ok: false,
           status: 'needs_caller_confirmation',
           read_back: summary,
-          next: 'Read this back to the caller in your own words and ask them to confirm. Only if they clearly say yes, call this again with exactly the same details.',
+          next: 'Read this back to the caller in your own words and ask them to confirm. Then stop and wait. Only if they clearly say yes, call this again with exactly the same details. If they correct anything, read the new details back first.',
         },
         permission: level,
         decision: 'awaiting_confirmation',

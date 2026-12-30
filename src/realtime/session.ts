@@ -1,5 +1,5 @@
 import type { ApprovalBroker } from '../actions/approvals.js';
-import { executeTool, newPolicyState, toolSpecsFor, type ApprovalPort, type PolicyState } from '../actions/gateway.js';
+import { executeTool, newPolicyState, readAnswer, toolSpecsFor, type ApprovalPort, type PolicyState } from '../actions/gateway.js';
 import { ModelUnavailable, type HistoryItem, type ModelResult, type VoiceModel } from '../agents/model.js';
 import type { CallEvent, EventBus } from '../events/events.js';
 import { customerCaller, type CallerIdentity, type ToolContext, type ToolResult, type Workforce } from '../orchestration/types.js';
@@ -21,6 +21,8 @@ export interface Timing {
    * "john... dot... smith" otherwise looks like the end of their turn, and we'd answer half an email and ask again.
    */
   patienceMs: number;
+  /** A short wait after a longer statement: people pause mid-thought ("...potentially May. Sorry, the 27th"). */
+  settleMs: number;
   /** How long a call waits for the owner before carrying on (the approval stays open). */
   approvalWaitMs: number;
   /** A slow action gets a holding line after this long, then every holdEveryMs. */
@@ -45,6 +47,7 @@ export const DEFAULT_TIMING: Timing = {
   silenceMs: 7_000,
   confirmNudgeMs: 5_000,
   patienceMs: 1_800,
+  settleMs: 900,
   approvalWaitMs: 20_000,
   firstHoldMs: 2_500,
   holdEveryMs: 8_000,
@@ -123,7 +126,7 @@ interface Turn {
 }
 
 /** A question that needs a yes before anything happens. */
-const ASKS_YES = /(say yes|is that right|is that correct|shall i|can i confirm)[^?]*\?\s*$|\byes\b[^?]*\?\s*$/i;
+const ASKS_YES = /(say yes|is that right|is that correct|shall i|can i confirm)[^?]*\?\s*$|\byes\b[^.?!]*\?\s*$/i;
 const FILLERS = ['Mm-hm, one sec.', 'Okay, let me think.', 'Right, bear with me.', 'Sure, just a moment.'];
 const YES = /\b(yes|yeah|yep|correct|that's right|that is right|sure|please|fine|ok|okay)\b/i;
 
@@ -148,6 +151,7 @@ export interface SessionSnapshot {
   active: string;
   identity: CallerIdentity;
   callerTurns: number;
+  answer?: { turn: number; yes: boolean };
   proposals: [string, { turn: number; summary: string }][];
   transcript: { who: string; text: string }[];
   notes: string[];
@@ -221,6 +225,7 @@ export class CallSession {
       active: this.active,
       identity: structuredClone(this.identity),
       callerTurns: this.policy.callerTurns,
+      answer: this.policy.answer,
       proposals: [...this.policy.proposals],
       transcript: [...this.transcript],
       notes: [...this.contextNotes, ...this.triggerNotes],
@@ -236,6 +241,7 @@ export class CallSession {
     session.active = deps.workforce.employees[s.active] ? s.active : deps.workforce.first;
     session.identity = s.identity;
     session.policy.callerTurns = s.callerTurns;
+    session.policy.answer = s.answer;
     for (const [k, v] of s.proposals) session.policy.proposals.set(k, v);
     session.transcript.push(...s.transcript);
     session.contextNotes.push(...s.notes);
@@ -400,6 +406,11 @@ export class CallSession {
       );
     }
     this.policy.callerTurns++;
+    const yes = readAnswer(said);
+    if (yes !== undefined) this.policy.answer = { turn: this.policy.callerTurns, yes };
+    // A no, or a new address, withdraws everything waiting for a yes. Otherwise the yes to the corrected
+    // read-back would let the old details through, when the employee corrects in words without asking again.
+    if (yes === false || (yes === undefined && /@|\bat\b.*\bdot\b/i.test(said))) this.policy.proposals.clear();
     this.transcript.push({ who: 'Caller', text: said });
     this.publish({ kind: 'caller.said', callSid: this.callSid, text: said });
     if (done) {
@@ -429,14 +440,17 @@ export class CallSession {
 
   /** How much longer to wait before answering what the caller has said so far (0: answer now). */
   private patienceFor(said: string): number {
-    if (!this.timing.patienceMs) return 0;
+    // They asked for time: give it to them.
+    if (/\b(let me finish|i'?m still (?:talking|speaking)|i haven'?t finished|wait (?:until|till) i|hold on|hang on|give me a (?:sec|second|moment|minute))\b[^?]*$/i.test(said.replace(/’/g, "'"))) return this.timing.settleMs * 3;
+    const settle = said.trim().split(/\s+/).length >= 8 && !/\?\s*$/.test(said) ? this.timing.settleMs : 0;
+    if (!this.timing.patienceMs) return settle;
     const ours = [...this.transcript].reverse().find((t) => t.who !== 'Caller')?.text ?? '';
     const askedToSpell = /\?/.test(ours) && /\b(e-?mail|spell|number|postcode|post code|address|reference|registration)\b/i.test(ours);
     const t = said.trim().toLowerCase().replace(/[.,!?]+$/, '');
     const unfinished = /\b(at|dot|underscore|dash|hyphen|and|the|my|is|it's|its|um|uh|er|erm|so|double|triple|plus|oh)$/.test(t);
     const emailSoFar = /@|\bat\b/.test(t) && !/(\.|\bdot\s*)(com|co\.?\s*(dot\s*)?uk|org|net|io|ai|uk|me|info)\b/.test(t);
     if (unfinished || (askedToSpell && emailSoFar)) return Math.round(this.timing.patienceMs * 1.4);
-    return askedToSpell ? this.timing.patienceMs : 0;
+    return askedToSpell ? this.timing.patienceMs : settle;
   }
 
   private clearPatience() {
@@ -579,14 +593,22 @@ export class CallSession {
 
       // Act. Actions are never cancelled half-way: if the caller speaks meanwhile, we finish and then listen.
       turn.phase = 'acting';
+      let quiet = true;
       for (const call of result.calls) {
         const by = this.employee.name;
         const output = await this.withHoldLines(() => executeTool(call, this.toolContext(), this.policy, this.approvalPort()));
         this.history.push({ type: 'function_call_output', call_id: call.callId, output: JSON.stringify(output.result) });
         const reference = typeof output.result.reference === 'string' ? output.result.reference : undefined;
         this.publish({ kind: 'action', callSid: this.callSid, employee: by, tool: call.name, summary: output.summary, permission: output.permission, decision: output.decision, outcome: output.outcome, reference });
+        if (output.result.ok === false || !this.workforce.tools.find((t) => t.name === call.name)?.quiet) quiet = false;
       }
       this.turn = null;
+      // The question has been asked and only a note was saved: asking the model again would ask the caller twice.
+      if (quiet && /\?\s*$/.test(said) && !this.endPlan) {
+        this.closeReply();
+        this.publishMetrics(turnStarted, firstWordAt, false);
+        return;
+      }
       if (this.endPlan) {
         // Never hang up without a goodbye: some replies end the call with no words at all.
         const since = this.transcript.slice(this.transcript.map((t) => t.who).lastIndexOf('Caller') + 1);
@@ -736,7 +758,8 @@ export class CallSession {
     if (!colleague.available && !colleague.consultable) return { ok: false, error: `${colleague.name} can't help right now: ${colleague.unavailableReason ?? 'unavailable'}.` };
     if (colleagueId === from) return { ok: false, error: 'That is you.' };
     // The caller hears the team at work: who is being asked, and who is still looking, never dead air.
-    const first = colleague.name.split(/\s+/)[0];
+    // Someone with no name of their own is “our Customer Service Assistant”, never “Customer”.
+    const first = colleague.name === colleague.title ? `our ${colleague.title}` : colleague.name.split(/\s+/)[0]!;
     if (this.turn && !this.turn.spoken.trim()) this.say(`Let me just check with ${first}.`, true);
     const before = this.holdLinesOverride;
     this.holdLinesOverride = [`${first}'s just looking now.`, `Still checking with ${first}, bear with me.`];
@@ -854,7 +877,7 @@ export class CallSession {
     if (this.ended || this.fallback) return;
     const playing = Math.max(0, this.speakingUntil - Date.now());
     // Not on a call the owner leads or one that waits in silence by design.
-    if (!this.nudged && this.silenceStrikes === 0 && !this.deps.ownerEnds && this.timing.silenceMs < 300_000 && this.timing.confirmNudgeMs < this.timing.silenceMs && ASKS_YES.test(this.lastEmployeeLine())) {
+    if (!this.nudged && this.silenceStrikes === 0 && !this.deps.ownerEnds && this.timing.silenceMs < 300_000 && this.timing.confirmNudgeMs < this.timing.silenceMs && ASKS_YES.test(this.lastEmployeeLine()) && !OFFERED.test(this.lastEmployeeLine())) {
       this.silenceTimer = setTimeout(() => {
         if (this.loop || this.ended) return;
         this.nudged = true;

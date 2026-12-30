@@ -112,6 +112,10 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
    * every argument. Without it a model that rewords a free-text field on the second call never gets past the read-back.
    */
   confirmKey?(args: z.infer<S>): string;
+  /** For actions that need a yes: a result here means it can't be done, so the caller is never asked to confirm it. */
+  precheck?(args: z.infer<S>, ctx: ToolContext): Promise<ToolResult | null> | ToolResult | null;
+  /** Record-keeping the caller needn't hear about: if the reply before it already asked them something, say no more. */
+  quiet?: boolean;
   /** Plain English: what this will do. Read back to the caller, shown to the owner and on the live timeline. */
   describe(args: z.infer<S>, ctx: ToolContext): Promise<string> | string;
   run(args: z.infer<S>, ctx: ToolContext): Promise<ToolResult>;
